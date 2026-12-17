@@ -1,0 +1,41 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="180" d:DesignHeight="32"
+             x:Class="Editor.Views.DocumentTabHeader">
+    <StackPanel Orientation="Horizontal"
+                VerticalAlignment="Center"
+                Spacing="4">
+        <TextBlock x:Name="TitleText"
+                   VerticalAlignment="Center"
+                   MaxWidth="220"
+                   TextTrimming="CharacterEllipsis" />
+        <TextBlock x:Name="DirtyIndicator"
+                   VerticalAlignment="Center"
+                   Text="●"
+                   FontSize="11"
+                   IsVisible="False"
+                   ToolTip.Tip="Unsaved changes" />
+        <Button x:Name="PreviewButton"
+                VerticalAlignment="Center"
+                Padding="2"
+                Background="Transparent"
+                BorderThickness="0"
+                IsVisible="False"
+                ToolTip.Tip="Toggle Markdown preview">
+            <PathIcon Width="14"
+                      Height="14"
+                      Data="M2,3 H7 V13 H2 Z M9,3 H14 V13 H9 Z" />
+        </Button>
+        <Button x:Name="CloseButton"
+                VerticalAlignment="Center"
+                Padding="2"
+                Background="Transparent"
+                BorderThickness="0"
+                ToolTip.Tip="Close tab">
+            <TextBlock Text="✕"
+                       FontSize="12" />
+        </Button>
+    </StackPanel>
+</UserControl>

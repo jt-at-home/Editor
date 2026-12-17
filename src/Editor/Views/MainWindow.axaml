@@ -1,0 +1,107 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:core="clr-namespace:Editor.Core.Languages;assembly=Editor.Core"
+        mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="650"
+        x:Class="Editor.Views.MainWindow"
+        Title="Editor"
+        Width="1100"
+        Height="720"
+        MinWidth="720"
+        MinHeight="480">
+    <Grid RowDefinitions="Auto,*,Auto">
+        <Menu x:Name="MainMenu" Grid.Row="0">
+            <MenuItem Header="_File">
+                <MenuItem x:Name="NewMenuItem" Header="_New" InputGesture="Ctrl+N" Click="OnNewClick" />
+                <MenuItem x:Name="OpenMenuItem" Header="_Open..." InputGesture="Ctrl+O" Click="OnOpenClick" />
+                <Separator />
+                <MenuItem x:Name="SaveMenuItem" Header="_Save" InputGesture="Ctrl+S" Click="OnSaveClick" />
+                <MenuItem x:Name="SaveAsMenuItem" Header="Save _As..." InputGesture="Ctrl+Shift+S" Click="OnSaveAsClick" />
+                <Separator />
+                <MenuItem x:Name="CloseTabMenuItem" Header="_Close Tab" InputGesture="Ctrl+W" Click="OnCloseTabClick" />
+                <Separator />
+                <MenuItem x:Name="ExitMenuItem" Header="E_xit" InputGesture="Ctrl+Q" Click="OnExitClick" />
+            </MenuItem>
+            <MenuItem Header="_Edit">
+                <MenuItem x:Name="UndoMenuItem" Header="_Undo" InputGesture="Ctrl+Z" Click="OnUndoClick" />
+                <MenuItem x:Name="RedoMenuItem" Header="_Redo" InputGesture="Ctrl+Y" Click="OnRedoClick" />
+                <Separator />
+                <MenuItem x:Name="CutMenuItem" Header="Cu_t" InputGesture="Ctrl+X" Click="OnCutClick" />
+                <MenuItem x:Name="CopyMenuItem" Header="_Copy" InputGesture="Ctrl+C" Click="OnCopyClick" />
+                <MenuItem x:Name="PasteMenuItem" Header="_Paste" InputGesture="Ctrl+V" Click="OnPasteClick" />
+                <MenuItem x:Name="SelectAllMenuItem" Header="Select _All" InputGesture="Ctrl+A" Click="OnSelectAllClick" />
+                <Separator />
+                <MenuItem x:Name="FindMenuItem" Header="_Find..." InputGesture="Ctrl+F" Click="OnFindClick" />
+                <MenuItem x:Name="FindNextMenuItem" Header="Find _Next" InputGesture="F3" Click="OnFindNextClick" />
+                <MenuItem x:Name="FindPreviousMenuItem" Header="Find _Previous" InputGesture="Shift+F3" Click="OnFindPreviousClick" />
+                <MenuItem x:Name="ReplaceMenuItem" Header="_Replace..." InputGesture="Ctrl+H" Click="OnReplaceClick" />
+            </MenuItem>
+            <MenuItem Header="_View">
+                <MenuItem x:Name="TogglePreviewMenuItem" Header="Toggle Markdown _Preview" Click="OnTogglePreviewClick" />
+            </MenuItem>
+        </Menu>
+
+        <Grid Grid.Row="1">
+            <TabControl x:Name="DocumentTabs" SelectionChanged="OnTabSelectionChanged" />
+
+            <Border x:Name="WelcomePanel"
+                    Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
+                <StackPanel HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="14">
+                    <TextBlock Text="Editor"
+                               FontSize="32"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center" />
+                    <TextBlock Text="No documents open"
+                               HorizontalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Center"
+                                Spacing="8">
+                        <Button Content="New File" Click="OnNewClick" />
+                        <Button Content="Open File..." Click="OnOpenClick" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Border Grid.Row="2"
+                Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}"
+                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}"
+                BorderThickness="0,1,0,0">
+            <Grid ColumnDefinitions="*,Auto,Auto" Margin="10,4">
+                <TextBlock x:Name="FileStatusText"
+                           Grid.Column="0"
+                           Text="No document"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+                <StackPanel Grid.Column="1"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Spacing="8">
+                    <TextBlock Text="Language:"
+                               VerticalAlignment="Center" />
+                    <ComboBox x:Name="LanguageSelector"
+                              Width="180"
+                              IsEnabled="False"
+                              SelectionChanged="OnLanguageSelectionChanged">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="core:EditorLanguage">
+                                <TextBlock Text="{Binding Name}" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                </StackPanel>
+                <StackPanel Grid.Column="2"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Spacing="16"
+                            Margin="20,0,0,0">
+                    <TextBlock x:Name="PositionText" />
+                    <TextBlock x:Name="SelectionText" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
