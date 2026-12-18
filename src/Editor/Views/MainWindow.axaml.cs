@@ -1,12 +1,13 @@
-using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Editor.Core.Documents;
+using Editor.Core.Formatting;
 using Editor.Core.Languages;
 using Editor.Models;
 using Editor.Services;
@@ -16,18 +17,20 @@ namespace Editor.Views;
 
 public partial class MainWindow : Window
 {
-    private readonly RegistryOptions _registryOptions;
-    private readonly EditorLanguageCatalog _languageCatalog;
     private readonly IDraftStore _draftStore;
     private readonly IReadOnlyList<string> _startupFiles;
     private readonly List<DocumentTab> _tabs = [];
+    private readonly Dictionary<DocumentTab, CancellationTokenSource> _formatOperations = [];
     private readonly StringComparer _pathComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
+    private DocumentFormatter? _documentFormatter;
+    private LanguageRuntime? _languageRuntime;
     private int _nextUntitledNumber = 1;
     private bool _suppressLanguageSelection;
     private bool _allowClose;
     private bool _closeRequestInProgress;
+    private bool _isClosed;
 
     public MainWindow()
         : this(Array.Empty<string>())
@@ -39,14 +42,7 @@ public partial class MainWindow : Window
         _startupFiles = startupFiles;
         InitializeComponent();
 
-        _registryOptions = new RegistryOptions(GetPreferredThemeName());
-        _languageCatalog = new EditorLanguageCatalog(_registryOptions);
         _draftStore = new FileDraftStore(EditorStatePaths.GetDraftDirectory());
-
-        _suppressLanguageSelection = true;
-        LanguageSelector.ItemsSource = _languageCatalog.All;
-        LanguageSelector.SelectedItem = null;
-        _suppressLanguageSelection = false;
 
         Opened += OnWindowOpened;
 
@@ -98,9 +94,14 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _isClosed = true;
+        CancelAllFormatting();
+
         foreach (var tab in _tabs.ToArray())
         {
             tab.CloseRequested -= OnTabCloseRequested;
+            tab.PreviewToggleRequested -= OnTabPreviewToggleRequested;
+            tab.View.FileLinkRequested -= OnDocumentFileLinkRequested;
             tab.StateChanged -= OnTabStateChanged;
             tab.CursorChanged -= OnTabCursorChanged;
             tab.Dispose();
@@ -141,6 +142,10 @@ public partial class MainWindow : Window
     private async void OnWindowOpened(object? sender, EventArgs e)
     {
         Opened -= OnWindowOpened;
+
+        // Let the shell paint before any workspace restoration or language
+        // catalog work runs.
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
 
         try
         {
@@ -237,8 +242,34 @@ public partial class MainWindow : Window
 
     private void OnTabSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
+        ActiveTab?.View.Activate();
         UpdateActiveDocumentUi();
         FocusActiveEditorAfterLayout();
+    }
+
+    private async void OnDocumentFileLinkRequested(object? sender, string path)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        await OpenFilesAsync([path], selectFirst: true);
+    }
+
+    private void OnTabPreviewToggleRequested(object? sender, EventArgs e)
+    {
+        if (sender is not DocumentTab tab)
+        {
+            return;
+        }
+
+        if (!ReferenceEquals(ActiveTab, tab))
+        {
+            SelectTab(tab);
+        }
+
+        tab.View.TogglePreview();
     }
 
     private void OnTabStateChanged(object? sender, EventArgs e)
@@ -323,13 +354,39 @@ public partial class MainWindow : Window
         _suppressLanguageSelection = true;
         try
         {
-            LanguageSelector.IsEnabled = language is not null;
-            LanguageSelector.SelectedItem = language;
+            LanguageSelector.IsEnabled = language is not null && _languageRuntime is not null;
+            LanguageSelector.SelectedItem = _languageRuntime is null ? null : language;
         }
         finally
         {
             _suppressLanguageSelection = false;
         }
+    }
+
+    private LanguageRuntime EnsureLanguageRuntime()
+    {
+        if (_languageRuntime is { } existing)
+        {
+            return existing;
+        }
+
+        var registryOptions = new RegistryOptions(GetPreferredThemeName());
+        var catalog = new EditorLanguageCatalog(registryOptions);
+        var runtime = new LanguageRuntime(registryOptions, catalog);
+        _languageRuntime = runtime;
+
+        _suppressLanguageSelection = true;
+        try
+        {
+            LanguageSelector.ItemsSource = catalog.All;
+        }
+        finally
+        {
+            _suppressLanguageSelection = false;
+        }
+
+        UpdateLanguageSelector(ActiveTab?.Session.Language);
+        return runtime;
     }
 
     private void UpdateMenuState(DocumentTab? active)
@@ -364,9 +421,14 @@ public partial class MainWindow : Window
 
     private DocumentTab AddDocumentTab(DocumentSession session, string? draftId, bool select)
     {
-        var tab = new DocumentTab(session, _registryOptions, _draftStore, draftId);
+        var runtime = EnsureLanguageRuntime();
+        var tab = new DocumentTab(session, runtime.Options, _draftStore, draftId);
+        tab.Header.ContextMenu = CreateTabHeaderContextMenu(tab);
+        tab.View.SetEditorContextMenu(CreateEditorContextMenu(tab));
 
         tab.CloseRequested += OnTabCloseRequested;
+        tab.PreviewToggleRequested += OnTabPreviewToggleRequested;
+        tab.View.FileLinkRequested += OnDocumentFileLinkRequested;
         tab.StateChanged += OnTabStateChanged;
         tab.CursorChanged += OnTabCursorChanged;
 
@@ -392,8 +454,11 @@ public partial class MainWindow : Window
         }
 
         var wasSelected = ReferenceEquals(DocumentTabs.SelectedItem, tab.TabItem);
+        CancelFormattingForTab(tab);
 
         tab.CloseRequested -= OnTabCloseRequested;
+        tab.PreviewToggleRequested -= OnTabPreviewToggleRequested;
+        tab.View.FileLinkRequested -= OnDocumentFileLinkRequested;
         tab.StateChanged -= OnTabStateChanged;
         tab.CursorChanged -= OnTabCursorChanged;
 
@@ -427,10 +492,317 @@ public partial class MainWindow : Window
             DispatcherPriority.Input);
     }
 
+    private ContextMenu CreateEditorContextMenu(DocumentTab tab)
+    {
+        var state = new EditorContextMenuState();
+
+        state.Menu.Opening += (_, _) =>
+        {
+            EnsureEditorContextMenuItems(tab, state);
+            UpdateEditorContextMenuState(tab, state);
+        };
+
+        state.Menu.Closed += (_, _) =>
+        {
+            if (!_isClosed && ReferenceEquals(ActiveTab, tab))
+            {
+                FocusActiveEditorAfterLayout();
+            }
+        };
+
+        return state.Menu;
+    }
+
+    private void EnsureEditorContextMenuItems(DocumentTab tab, EditorContextMenuState state)
+    {
+        if (state.Cut is not null)
+        {
+            return;
+        }
+
+        var cut = new MenuItem
+        {
+            Header = "Cut",
+            InputGesture = new KeyGesture(Key.X, KeyModifiers.Control)
+        };
+        cut.Click += (_, _) => tab.View.Cut();
+
+        var copy = new MenuItem
+        {
+            Header = "Copy",
+            InputGesture = new KeyGesture(Key.C, KeyModifiers.Control)
+        };
+        copy.Click += (_, _) => tab.View.Copy();
+
+        var paste = new MenuItem
+        {
+            Header = "Paste",
+            InputGesture = new KeyGesture(Key.V, KeyModifiers.Control)
+        };
+        paste.Click += (_, _) => tab.View.Paste();
+
+        var collapse = new MenuItem { Header = "Collapse All" };
+        collapse.Click += (_, _) => tab.View.CollapseAllFoldings();
+
+        var expand = new MenuItem { Header = "Expand All" };
+        expand.Click += (_, _) => tab.View.ExpandAllFoldings();
+
+        var wordWrap = new MenuItem
+        {
+            Header = "Word Wrap",
+            ToggleType = MenuItemToggleType.CheckBox
+        };
+        wordWrap.Click += (_, _) =>
+        {
+            tab.View.ToggleWordWrap();
+            wordWrap.IsChecked = tab.View.IsWordWrapEnabled;
+        };
+
+        var format = new MenuItem { Header = "Format Document" };
+        format.Click += async (_, _) => await FormatDocumentAsync(tab);
+
+        state.Cut = cut;
+        state.Copy = copy;
+        state.Paste = paste;
+        state.CollapseAll = collapse;
+        state.ExpandAll = expand;
+        state.WordWrap = wordWrap;
+        state.Format = format;
+
+        state.Menu.Items.Add(cut);
+        state.Menu.Items.Add(copy);
+        state.Menu.Items.Add(paste);
+        state.Menu.Items.Add(new Separator());
+        state.Menu.Items.Add(collapse);
+        state.Menu.Items.Add(expand);
+        state.Menu.Items.Add(wordWrap);
+        state.Menu.Items.Add(new Separator());
+        state.Menu.Items.Add(format);
+    }
+
+    private void UpdateEditorContextMenuState(DocumentTab tab, EditorContextMenuState state)
+    {
+        var hasSelection = tab.View.SelectionLength > 0;
+
+        state.Cut!.IsEnabled = hasSelection;
+        state.Copy!.IsEnabled = hasSelection;
+        state.Paste!.IsEnabled = true;
+        state.CollapseAll!.IsEnabled = tab.View.HasUnfoldedFoldings;
+        state.ExpandAll!.IsEnabled = tab.View.HasFoldedFoldings;
+        state.WordWrap!.IsChecked = tab.View.IsWordWrapEnabled;
+        state.Format!.IsEnabled = !_formatOperations.ContainsKey(tab);
+    }
+
+    private ContextMenu CreateTabHeaderContextMenu(DocumentTab tab)
+    {
+        var state = new TabHeaderContextMenuState();
+
+        state.Menu.Opening += (_, _) =>
+        {
+            EnsureTabHeaderContextMenuItems(tab, state);
+            UpdateTabHeaderContextMenuState(tab, state);
+        };
+
+        state.Menu.Closed += (_, _) =>
+        {
+            if (!_isClosed)
+            {
+                FocusActiveEditorAfterLayout();
+            }
+        };
+
+        return state.Menu;
+    }
+
+    private void EnsureTabHeaderContextMenuItems(DocumentTab tab, TabHeaderContextMenuState state)
+    {
+        if (state.Close is not null)
+        {
+            return;
+        }
+
+        var copyFileName = new MenuItem { Header = "Copy File Name" };
+        copyFileName.Click += async (_, _) =>
+        {
+            if (tab.Session.FilePath is { } path)
+            {
+                await CopyTextAsync(Path.GetFileName(path));
+            }
+        };
+
+        var copyFilePath = new MenuItem { Header = "Copy File Path" };
+        copyFilePath.Click += async (_, _) =>
+        {
+            if (tab.Session.FilePath is { } path)
+            {
+                await CopyTextAsync(path);
+            }
+        };
+
+        var close = new MenuItem { Header = "Close" };
+        close.Click += async (_, _) => await CloseTabAsync(tab);
+
+        var closeOthers = new MenuItem { Header = "Close Others" };
+        closeOthers.Click += async (_, _) =>
+        {
+            if (_tabs.Contains(tab))
+            {
+                await CloseTabsAsync(_tabs.Where(candidate => !ReferenceEquals(candidate, tab)).ToArray());
+            }
+        };
+
+        var closeLeft = new MenuItem { Header = "Close Tabs to the Left" };
+        closeLeft.Click += async (_, _) =>
+        {
+            var index = _tabs.IndexOf(tab);
+            if (index > 0)
+            {
+                await CloseTabsAsync(_tabs.Take(index).ToArray());
+            }
+        };
+
+        var closeRight = new MenuItem { Header = "Close Tabs to the Right" };
+        closeRight.Click += async (_, _) =>
+        {
+            var index = _tabs.IndexOf(tab);
+            if (index >= 0 && index < _tabs.Count - 1)
+            {
+                await CloseTabsAsync(_tabs.Skip(index + 1).ToArray());
+            }
+        };
+
+        var closeAll = new MenuItem { Header = "Close All" };
+        closeAll.Click += async (_, _) => await CloseTabsAsync(_tabs.ToArray());
+
+        state.CopyFileName = copyFileName;
+        state.CopyFilePath = copyFilePath;
+        state.Close = close;
+        state.CloseOthers = closeOthers;
+        state.CloseLeft = closeLeft;
+        state.CloseRight = closeRight;
+        state.CloseAll = closeAll;
+
+        state.Menu.Items.Add(copyFileName);
+        state.Menu.Items.Add(copyFilePath);
+        state.Menu.Items.Add(new Separator());
+        state.Menu.Items.Add(close);
+        state.Menu.Items.Add(closeOthers);
+        state.Menu.Items.Add(new Separator());
+        state.Menu.Items.Add(closeLeft);
+        state.Menu.Items.Add(closeRight);
+        state.Menu.Items.Add(new Separator());
+        state.Menu.Items.Add(closeAll);
+    }
+
+    private void UpdateTabHeaderContextMenuState(DocumentTab tab, TabHeaderContextMenuState state)
+    {
+        var index = _tabs.IndexOf(tab);
+        var hasFilePath = tab.Session.FilePath is not null;
+
+        state.CopyFileName!.IsEnabled = hasFilePath;
+        state.CopyFilePath!.IsEnabled = hasFilePath;
+        state.Close!.IsEnabled = index >= 0;
+        state.CloseOthers!.IsEnabled = _tabs.Count > 1;
+        state.CloseLeft!.IsEnabled = index > 0;
+        state.CloseRight!.IsEnabled = index >= 0 && index < _tabs.Count - 1;
+        state.CloseAll!.IsEnabled = _tabs.Count > 0;
+    }
+
+    private async Task CopyTextAsync(string text)
+    {
+        try
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+            {
+                await clipboard.SetTextAsync(text);
+            }
+        }
+        catch (Exception)
+        {
+            // Clipboard access is best effort; a platform clipboard failure must not crash the editor.
+        }
+    }
+
+    private async Task FormatDocumentAsync(DocumentTab tab)
+    {
+        if (_isClosed || !_tabs.Contains(tab) || _formatOperations.ContainsKey(tab))
+        {
+            return;
+        }
+
+        var session = tab.Session;
+        var request = DocumentFormatRequest.Create(
+            session.Language.Id,
+            session.Document.Text,
+            session.FilePath);
+        var cancellation = new CancellationTokenSource();
+        _formatOperations[tab] = cancellation;
+
+        try
+        {
+            var formatter = _documentFormatter ??= new DocumentFormatter();
+            var result = await Task.Run(
+                () => formatter.FormatAsync(request, cancellation.Token),
+                cancellation.Token).ConfigureAwait(true);
+
+            if (_isClosed
+                || !_tabs.Contains(tab)
+                || !string.Equals(session.Language.Id, request.LanguageId, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (!result.IsSuccess)
+            {
+                await ShowMessageAsync(
+                    result.Message ?? $"Could not format \"{session.Title}\".",
+                    "Format Document");
+                return;
+            }
+
+            if (result.Text is not null)
+            {
+                tab.View.TryApplyFormattedText(request.Text, result.Text);
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            if (!_isClosed && _tabs.Contains(tab))
+            {
+                await ShowMessageAsync(exception.Message, "Format Document");
+            }
+        }
+        finally
+        {
+            _formatOperations.Remove(tab);
+            cancellation.Dispose();
+        }
+    }
+
+    private void CancelFormattingForTab(DocumentTab tab)
+    {
+        if (_formatOperations.TryGetValue(tab, out var cancellation))
+        {
+            cancellation.Cancel();
+        }
+    }
+
+    private void CancelAllFormatting()
+    {
+        foreach (var cancellation in _formatOperations.Values.ToArray())
+        {
+            cancellation.Cancel();
+        }
+    }
+
     private async Task CreateNewDocumentAsync()
     {
+        var runtime = EnsureLanguageRuntime();
         var number = _nextUntitledNumber++;
-        var session = new DocumentSession(_languageCatalog, number);
+        var session = new DocumentSession(runtime.Catalog, number);
         var draftId = Guid.NewGuid().ToString("N");
         var tab = AddDocumentTab(session, draftId, select: true);
 
@@ -449,6 +821,12 @@ public partial class MainWindow : Window
     private async Task RestoreDraftsAsync()
     {
         var drafts = await _draftStore.LoadAllAsync();
+        if (drafts.Count == 0)
+        {
+            return;
+        }
+
+        var runtime = EnsureLanguageRuntime();
 
         foreach (var draft in drafts)
         {
@@ -456,7 +834,7 @@ public partial class MainWindow : Window
                 ? $"Untitled {draft.UntitledNumber}"
                 : draft.Title;
 
-            var session = new DocumentSession(_languageCatalog);
+            var session = new DocumentSession(runtime.Catalog);
             session.RestoreDraft(
                 title,
                 draft.UntitledNumber,
@@ -473,6 +851,7 @@ public partial class MainWindow : Window
 
     private async Task OpenFilesAsync(IEnumerable<string> paths, bool selectFirst)
     {
+        var runtime = EnsureLanguageRuntime();
         var errors = new List<string>();
         DocumentTab? firstOpened = null;
 
@@ -492,13 +871,21 @@ public partial class MainWindow : Window
             var existing = FindOpenTab(normalizedPath);
             if (existing is not null)
             {
-                firstOpened ??= existing;
+                if (firstOpened is null)
+                {
+                    firstOpened = existing;
+                    if (selectFirst)
+                    {
+                        SelectTab(existing);
+                    }
+                }
+
                 continue;
             }
 
             try
             {
-                var session = new DocumentSession(_languageCatalog);
+                var session = new DocumentSession(runtime.Catalog);
                 await using var stream = new FileStream(
                     normalizedPath,
                     FileMode.Open,
@@ -509,7 +896,14 @@ public partial class MainWindow : Window
                 await session.LoadFileAsync(stream, normalizedPath);
 
                 var tab = AddDocumentTab(session, draftId: null, select: false);
-                firstOpened ??= tab;
+                if (firstOpened is null)
+                {
+                    firstOpened = tab;
+                    if (selectFirst)
+                    {
+                        SelectTab(tab);
+                    }
+                }
             }
             catch (Exception exception) when (IsFileException(exception))
             {
@@ -517,7 +911,9 @@ public partial class MainWindow : Window
             }
         }
 
-        if (selectFirst && firstOpened is not null)
+        if (selectFirst
+            && firstOpened is not null
+            && !ReferenceEquals(ActiveTab, firstOpened))
         {
             SelectTab(firstOpened);
         }
@@ -689,8 +1085,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task CloseTabAsync(DocumentTab tab)
+    private async Task<bool> CloseTabAsync(DocumentTab tab)
     {
+        if (!_tabs.Contains(tab))
+        {
+            return false;
+        }
+
+        CancelFormattingForTab(tab);
         var session = tab.Session;
         var hasUnsavedContent = session.IsDirty
             || (session.IsUntitled && session.Document.TextLength > 0);
@@ -706,12 +1108,12 @@ public partial class MainWindow : Window
 
             if (choice == SaveChangesChoice.Cancel)
             {
-                return;
+                return false;
             }
 
             if (choice == SaveChangesChoice.Save && !await SaveDocumentAsync(tab, saveAs: false))
             {
-                return;
+                return false;
             }
         }
 
@@ -726,11 +1128,28 @@ public partial class MainWindow : Window
                 await ShowMessageAsync(
                     $"The cached draft could not be discarded, so the tab was left open.\n\n{exception.Message}",
                     "Draft cache");
-                return;
+                return false;
             }
         }
 
         RemoveDocumentTab(tab);
+        return true;
+    }
+
+    private async Task CloseTabsAsync(IReadOnlyList<DocumentTab> tabs)
+    {
+        foreach (var tab in tabs)
+        {
+            if (!_tabs.Contains(tab))
+            {
+                continue;
+            }
+
+            if (!await CloseTabAsync(tab))
+            {
+                return;
+            }
+        }
     }
 
     private async Task<SaveChangesChoice> PromptSaveChangesAsync(string message, string discardLabel)
@@ -757,6 +1176,7 @@ public partial class MainWindow : Window
 
     private async Task FinishCloseAsync(IReadOnlyList<DocumentTab> dirtyFileTabs)
     {
+        CancelAllFormatting();
         try
         {
             foreach (var tab in dirtyFileTabs)
@@ -869,5 +1289,45 @@ public partial class MainWindow : Window
     private void ShowReplaceForActive()
     {
         ActiveTab?.View.ShowReplace();
+    }
+
+    private sealed record LanguageRuntime(RegistryOptions Options, EditorLanguageCatalog Catalog);
+
+    private sealed class EditorContextMenuState
+    {
+        public ContextMenu Menu { get; } = new();
+
+        public MenuItem? Cut { get; set; }
+
+        public MenuItem? Copy { get; set; }
+
+        public MenuItem? Paste { get; set; }
+
+        public MenuItem? CollapseAll { get; set; }
+
+        public MenuItem? ExpandAll { get; set; }
+
+        public MenuItem? WordWrap { get; set; }
+
+        public MenuItem? Format { get; set; }
+    }
+
+    private sealed class TabHeaderContextMenuState
+    {
+        public ContextMenu Menu { get; } = new();
+
+        public MenuItem? CopyFileName { get; set; }
+
+        public MenuItem? CopyFilePath { get; set; }
+
+        public MenuItem? Close { get; set; }
+
+        public MenuItem? CloseOthers { get; set; }
+
+        public MenuItem? CloseLeft { get; set; }
+
+        public MenuItem? CloseRight { get; set; }
+
+        public MenuItem? CloseAll { get; set; }
     }
 }

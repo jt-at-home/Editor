@@ -32,10 +32,28 @@ is not part of the solution.
   - Markdown headings.
 - One AvaloniaEdit `SearchPanel` per tab with find, replace, find-next and
   find-previous (Ctrl+F, Ctrl+H, F3, Shift+F3). Search state stays with its tab.
+- Cut, Copy, Paste, Collapse All, Expand All, Word Wrap and Format Document are
+  available from the text editor's context menu. Word Wrap is a per-tab toggle.
+- The tab-header context menu contains Copy File Name, Copy File Path, Close,
+  Close Others, Close Tabs to the Left, Close Tabs to the Right and Close All.
+  The copy commands are disabled for untitled drafts. Right-clicking an inactive
+  tab targets it without switching tabs; each close command follows the normal
+  unsaved-changes prompt and stops if the prompt is cancelled.
+- Whole-document formatting with undo support. C#, XML/XSL and JSON work in-process;
+  optional tools on `PATH` extend formatting to JavaScript/TypeScript, HTML, CSS,
+  Markdown, YAML, C/C++, Java, Python, Go and Rust (details below).
 - A Markdown preview that is created lazily when opened from the tab icon. The
   source/preview split is a resizable grid splitter. The preview updates live
   while typing, renders Mermaid diagrams, supports SVG and bitmap images, and
-  uses the file's directory as the image base path.
+  uses the file's directory as the image base path. Top-level raw HTML blocks
+  are converted into native Markdown, which restores README-style hero headers
+  (logo, title, tagline and linked badge images). Markdown soft line breaks
+  reflow inside paragraphs, and HTML image dimensions are honored while
+  preserving aspect ratio.
+- Preview links are actionable: `http`/`https`/`mailto`/`ftp` links open with the
+  system handler, same-document `#heading` links jump to GitHub-style heading
+  anchors, relative links to existing local files open in Editor, and directory
+  links open the system file manager.
 - Save, Save As and duplicate-open protection. File-backed documents prompt with
   Save / Don't Save / Cancel when closing a dirty tab or the window.
 - A persistent cache for untitled documents. New unsaved documents are written
@@ -45,6 +63,10 @@ is not part of the solution.
 - File encodings are detected from BOM markers (UTF-8, UTF-16 LE/BE) and written
   back with the same encoding and BOM. Files containing NUL bytes are rejected as
   binary. Other non-BOM files are read as UTF-8 with replacement fallback.
+- Lazy startup work: the language catalog, editor and Markdown style stacks, and
+  the Markdown renderer are loaded only when needed; background tabs activate their
+  TextMate grammar and folding on first selection. Published builds use
+  ReadyToRun to reduce first-launch JIT cost.
 
 ## Draft recovery
 
@@ -67,6 +89,34 @@ The default draft directory is
 `EDITOR_STATE_DIR` to override the state root (the installer and test runs can
 therefore use isolated state). The executable has no settings UI; these paths are
 the whole persistent state.
+
+## Formatting
+
+`Format Document` in the editor context menu formats the whole buffer, not just
+the selection. Formatting is asynchronous, never writes to disk by itself, and applies
+as a single undo step. The result is applied only if the document's text and
+language have not changed while the formatter was running. Errors and missing
+formatters are reported without changing the buffer.
+
+In-process providers:
+
+- C# and XML/XSL: [CSharpier](https://github.com/belav/csharpier) through the
+  `CSharpier.Core` package.
+- JSON: `System.Text.Json` with two-space indentation.
+
+Optional tools found on `PATH` are used when the in-process providers do not
+cover the language:
+
+- Prettier: JavaScript/TypeScript and JSX/TSX, HTML, CSS/SCSS/Less, JSONC,
+  Markdown, YAML and Docker Compose.
+- clang-format: C, C++, CUDA C++, Objective-C/Objective-C++ and Java.
+- Black, Ruff or YAPF: Python.
+- gofmt: Go.
+- rustfmt: Rust.
+
+Optional tools are resolved only when Format Document is invoked. A language with
+no installed formatter keeps the menu item available and shows the applicable tool
+names. No formatter settings UI or auto-format-on-save is included.
 
 ## Shortcuts
 
@@ -100,23 +150,37 @@ launch Editor:
 dotnet run --project src/Editor/Editor.csproj -- path/to/Program.cs path/to/notes.md
 ```
 
+A manual release publish with the same ReadyToRun setting used by the installer:
+
+```bash
+dotnet publish src/Editor/Editor.csproj -c Release -r linux-x64 \
+  --self-contained true -p:PublishReadyToRun=true -o artifacts/linux-x64
+```
+
 The solution contains:
 
 | Project | Purpose |
 | --- | --- |
-| `src/Editor.Core` | Language catalog, folding strategies, document sessions, file codec and draft store |
+| `src/Editor.Core` | Language catalog, folding strategies, document sessions, file codec, draft store and formatting |
 | `src/Editor` | Avalonia application: monitor/menu/status shell, tabs, editor view, preview and dialogs |
 | `tests/Editor.Core.Tests` | xUnit tests for the Core project |
 | `packaging` | Linux desktop entry template, MIME list and installer |
 | `legacy/AvaloniaEditPoc` | Archived earlier proof of concept |
 
 The Core test suite covers language detection and folding families, file codec
-round-trips, document sessions, draft records and the file-backed draft store.
-The application layer was exercised with the installed build using live X11
-interaction: menu and shortcut actions, tabs, syntax highlighting, folds, search,
-Markdown/Mermaid/SVG preview, splitter resizing, Save/Save As, unsaved-changes
-dialogs, draft recovery, and desktop-entry/file-association launch both with and
-without file arguments.
+round-trips, document sessions, draft records, the file-backed draft store, and
+formatting providers (including injected external-tool selection, errors and
+timeouts). The application layer was exercised with the installed build using live
+X11 interaction: menu and shortcut actions, the editor context menu and tab-header
+copy/close menus (including inactive-tab targeting, disabled copy commands on
+untitled drafts and dirty-cancel handling), clipboard/folding commands and Word
+Wrap, syntax highlighting, search,
+Markdown/Mermaid/SVG preview (including raw HTML README hero headers and
+soft-break paragraph reflow), link navigation (heading anchors, local files and
+external URLs), splitter resizing, C#/XML/JSON formatting, external-formatter
+stale-result protection,
+unsaved-changes dialogs, draft recovery (including deferred preview restoration),
+and desktop-entry/file-association launch both with and without file arguments.
 
 ## Install on Linux Mint
 
@@ -124,7 +188,7 @@ without file arguments.
 packaging/install-linux.sh
 ```
 
-The script publishes a self-contained `linux-x64` application, then installs:
+The script publishes a self-contained, ReadyToRun `linux-x64` application, then installs:
 
 - application directory: `~/.local/lib/editor` (override with `EDITOR_INSTALL_DIR`);
 - desktop entry: `${XDG_DATA_HOME:-~/.local/share}/applications/editor.desktop`.
@@ -164,19 +228,30 @@ update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 
 ## Architecture
 
-- **Editor.Core** has no Avalonia dependency. `EditorLanguageCatalog` generates
-  its 63-entry list (62 grammars plus Plain Text) from the grammar registry at
-  startup, applies display-name aliases, and maps languages to folding strategies.
-  `DocumentSession` owns a `TextDocument`, file metadata, dirty tracking, encoding
-  handling and language selection. `FileDraftStore` persists untitled-document
-  records.
+- **Editor.Core** contains no UI layer; it uses AvaloniaEdit's document/folding
+  primitives. `EditorLanguageCatalog` builds its 63-entry list (62 grammars plus
+  Plain Text), display-name aliases and folding-strategy map from the grammar
+  registry when first needed. `DocumentSession` owns a `TextDocument`, file
+  metadata, dirty tracking, encoding handling and language selection.
+  `FileDraftStore` persists untitled-document records. The formatting namespace
+  contains the CSharpier/JSON providers and the optional external-tool runner.
 - **Editor** is a view-first Avalonia application. `MainWindow` owns tab
-  lifecycle and file/draft policy; `DocumentTab` owns one tab's header, editor
-  view and draft timer; `DocumentTabView` owns AvaloniaEdit, its TextMate
-  installation, the per-tab `SearchPanel`, its `FoldingManager` and the lazy
-  LiveMarkdown preview. Dialogs are explicit modal windows with no MVVM framework.
-- AvaloniaEdit control services are attached per tab. The TextMate installation
-  and theme are updated on application theme changes.
+  lifecycle, startup ordering and file/draft policy; `DocumentTab` owns one tab's
+  header, editor view and draft timer; `DocumentTabView` owns AvaloniaEdit, its
+  lazily activated TextMate installation and `FoldingManager`, the per-tab
+  `SearchPanel` (installed on first search), and the lazy LiveMarkdown preview.
+  The preview host handles link activation and uses Markdig's generated heading
+  IDs for anchors; local-file links are routed back through the tab to
+  `MainWindow` for opening. A small HTML-to-Markdown preprocessor restores
+  top-level raw HTML blocks, a custom line-break node makes Markdown soft breaks
+  reflow, and an image-size node hook keeps HTML image dimensions aspect-aware.
+  The editor context menu contains edit, fold, wrap and
+  format commands; the tab-header context menu contains copy and close
+  operations. Both are built on first open. Dialogs are explicit modal windows
+  with no MVVM framework.
+- AvaloniaEdit and Markdown style/resource includes are registered on first use.
+  The TextMate installation and theme are updated on application theme changes.
+  The language catalog is skipped entirely for an empty workspace with no drafts.
 - `TextFileCodec` preserves BOM/encoding when it can and refuses binary files.
 - The draft store uses one JSON file per draft, an in-process gate around
   read-modify-write operations, and atomic rename replacement. On load it ignores
@@ -191,7 +266,10 @@ tabs after a restart (only untitled drafts are restored), recent files, an
 options UI, external file-change watching, file trees, LSP/completion, git
 integration or installers for other platforms. Folding is a best-effort per
 language family, not a complete AST parser. Search is AvaloniaEdit's in-document
-`SearchPanel`. The app is not a sandboxed Flatpak/Snap package.
+`SearchPanel`. Formatting is whole-document and available only where a provider
+exists; it does not auto-format on save, and it has no settings UI. The tab
+context menu does not include current-caret fold actions. The app is not a
+sandboxed Flatpak/Snap package.
 
 The Linux `.desktop` entry passes `%F`; multiple startup files are all opened.
 Unknown or unreadable paths are reported in a dialog while any readable files

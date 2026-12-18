@@ -10,7 +10,6 @@ using AvaloniaEdit.TextMate;
 using Editor.Core.Documents;
 using Editor.Core.Folding;
 using Editor.Core.Languages;
-using LiveMarkdown.Avalonia;
 using TextMateSharp.Grammars;
 
 namespace Editor.Views;
@@ -29,14 +28,15 @@ public partial class DocumentTabView : UserControl, IDisposable
     private SearchPanel? _searchPanel;
     private FoldingManager? _foldingManager;
     private IFoldingStrategy? _foldingStrategy;
-    private MarkdownRenderer? _markdownRenderer;
-    private ObservableStringBuilder? _markdownBuilder;
+    private MarkdownPreviewHost? _markdownPreview;
+    private bool _activated;
     private bool _previewInitialized;
     private bool _previewVisible;
     private bool _disposed;
 
     public DocumentTabView()
     {
+        DeferredThemeLoader.EnsureStyle("avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml");
         InitializeComponent();
         _foldingTimer.Tick += OnFoldingTimerTick;
         _previewTimer.Tick += OnPreviewTimerTick;
@@ -46,9 +46,13 @@ public partial class DocumentTabView : UserControl, IDisposable
 
     public event EventHandler? PreviewVisibilityChanged;
 
+    public event EventHandler<string>? FileLinkRequested;
+
     public bool IsPreviewVisible => _previewVisible;
 
     public bool CanPreview => _session?.Language.IsMarkdown == true;
+
+    public bool IsWordWrapEnabled => Editor.WordWrap;
 
     public int CaretOffset => Editor.TextArea.Caret.Offset;
 
@@ -74,10 +78,6 @@ public partial class DocumentTabView : UserControl, IDisposable
         _registryOptions = registryOptions;
 
         Editor.Document = session.Document;
-        _textMateInstallation = Editor.InstallTextMate(registryOptions);
-        _textMateInstallation.SetTheme(registryOptions.LoadTheme(GetPreferredThemeName()));
-        _searchPanel = SearchPanel.Install(Editor);
-        _foldingManager = FoldingManager.Install(Editor.TextArea);
 
         Editor.Document.TextChanged += OnDocumentTextChanged;
         Editor.TextArea.Caret.PositionChanged += OnCursorChanged;
@@ -88,8 +88,40 @@ public partial class DocumentTabView : UserControl, IDisposable
         {
             application.ActualThemeVariantChanged += OnApplicationThemeVariantChanged;
         }
+    }
 
-        ApplyLanguage(session.Language);
+    /// <summary>
+    /// Installs TextMate and folding state when the tab is first shown. Background
+    /// tabs stay cheap until the user actually selects them.
+    /// </summary>
+    public void Activate()
+    {
+        if (_disposed || _activated || _session is null || _registryOptions is null)
+        {
+            return;
+        }
+
+        _activated = true;
+        _textMateInstallation = Editor.InstallTextMate(_registryOptions);
+        _textMateInstallation.SetTheme(_registryOptions.LoadTheme(GetPreferredThemeName()));
+        _foldingManager = FoldingManager.Install(Editor.TextArea);
+
+        ApplyLanguage(_session.Language);
+        if (_previewVisible)
+        {
+            ShowPreviewPane(resetScroll: !_previewInitialized);
+        }
+    }
+
+    public void SetEditorContextMenu(ContextMenu menu)
+    {
+        ArgumentNullException.ThrowIfNull(menu);
+        Editor.ContextMenu = menu;
+    }
+
+    public void ToggleWordWrap()
+    {
+        Editor.WordWrap = !Editor.WordWrap;
     }
 
     public void FocusEditor()
@@ -111,31 +143,57 @@ public partial class DocumentTabView : UserControl, IDisposable
 
     public void ShowFind()
     {
-        if (_searchPanel is null)
-        {
-            return;
-        }
-
-        _searchPanel.IsReplaceMode = false;
-        _searchPanel.Open();
-        Dispatcher.UIThread.Post(_searchPanel.Reactivate, DispatcherPriority.Input);
+        var searchPanel = EnsureSearchPanel();
+        searchPanel.IsReplaceMode = false;
+        searchPanel.Open();
+        Dispatcher.UIThread.Post(searchPanel.Reactivate, DispatcherPriority.Input);
     }
 
     public void ShowReplace()
     {
-        if (_searchPanel is null)
-        {
-            return;
-        }
-
-        _searchPanel.IsReplaceMode = true;
-        _searchPanel.Open();
-        Dispatcher.UIThread.Post(_searchPanel.Reactivate, DispatcherPriority.Input);
+        var searchPanel = EnsureSearchPanel();
+        searchPanel.IsReplaceMode = true;
+        searchPanel.Open();
+        Dispatcher.UIThread.Post(searchPanel.Reactivate, DispatcherPriority.Input);
     }
 
     public void FindNext() => _searchPanel?.FindNext();
 
     public void FindPrevious() => _searchPanel?.FindPrevious();
+
+    public bool HasFoldings => _foldingManager?.AllFoldings.Any() == true;
+
+    public bool HasUnfoldedFoldings =>
+        _foldingManager?.AllFoldings.Any(folding => !folding.IsFolded) == true;
+
+    public bool HasFoldedFoldings =>
+        _foldingManager?.AllFoldings.Any(folding => folding.IsFolded) == true;
+
+    public void CollapseAllFoldings()
+    {
+        if (_foldingManager is null)
+        {
+            return;
+        }
+
+        foreach (var folding in _foldingManager.AllFoldings)
+        {
+            folding.IsFolded = true;
+        }
+    }
+
+    public void ExpandAllFoldings()
+    {
+        if (_foldingManager is null)
+        {
+            return;
+        }
+
+        foreach (var folding in _foldingManager.AllFoldings)
+        {
+            folding.IsFolded = false;
+        }
+    }
 
     public void TogglePreview()
     {
@@ -149,44 +207,32 @@ public partial class DocumentTabView : UserControl, IDisposable
             visible = false;
         }
 
-        if (!visible)
+        if (_previewVisible == visible)
         {
-            if (_previewVisible)
+            return;
+        }
+
+        _previewVisible = visible;
+        if (visible)
+        {
+            if (_activated)
             {
-                _previewVisible = false;
-                _previewTimer.Stop();
-                PreviewPane.IsVisible = false;
-                PreviewSplitter.IsVisible = false;
-                RootGrid.ColumnDefinitions[1].Width = new GridLength(0);
-                RootGrid.ColumnDefinitions[2].Width = new GridLength(0);
-                PreviewVisibilityChanged?.Invoke(this, EventArgs.Empty);
+                ShowPreviewPane(resetScroll: true);
             }
-
-            return;
         }
-
-        if (_previewVisible)
+        else
         {
-            return;
+            _previewTimer.Stop();
+            HidePreviewPane();
         }
 
-        EnsurePreviewInitialized();
-        _previewVisible = true;
-        PreviewPane.IsVisible = true;
-        PreviewSplitter.IsVisible = true;
-        RootGrid.ColumnDefinitions[1].Width = new GridLength(5);
-        RootGrid.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
-        UpdateMarkdownPreview();
-        PreviewScrollViewer.Offset = new Vector(0, 0);
         PreviewVisibilityChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void RefreshMarkdownBasePath()
     {
-        if (_markdownRenderer is not null)
-        {
-            _markdownRenderer.ImageBasePath = GetImageBasePath();
-        }
+        _markdownPreview?.SetImageBasePath(GetImageBasePath());
+        _markdownPreview?.SetFilePath(_session?.FilePath);
 
         if (_previewVisible)
         {
@@ -224,6 +270,61 @@ public partial class DocumentTabView : UserControl, IDisposable
         {
             SetPreviewVisible(true);
         }
+    }
+
+    public bool TryApplyFormattedText(string expectedText, string formattedText)
+    {
+        ArgumentNullException.ThrowIfNull(expectedText);
+        ArgumentNullException.ThrowIfNull(formattedText);
+
+        if (_disposed)
+        {
+            return false;
+        }
+
+        var document = Editor.Document;
+        if (document is null
+            || !string.Equals(document.Text, expectedText, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (string.Equals(document.Text, formattedText, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var caretOffset = Editor.TextArea.Caret.Offset;
+        var selectionStart = Editor.SelectionStart;
+        var selectionLength = Editor.SelectionLength;
+
+        document.UndoStack.StartUndoGroup("Format Document");
+        try
+        {
+            using (document.RunUpdate())
+            {
+                document.Replace(0, document.TextLength, formattedText);
+            }
+        }
+        finally
+        {
+            document.UndoStack.EndUndoGroup();
+        }
+
+        var newLength = document.TextLength;
+        if (selectionLength > 0)
+        {
+            var start = Math.Clamp(selectionStart, 0, newLength);
+            var length = Math.Clamp(selectionLength, 0, newLength - start);
+            Editor.Select(start, length);
+            Editor.TextArea.Caret.Offset = Math.Clamp(caretOffset, 0, newLength);
+        }
+        else
+        {
+            Editor.Select(Math.Clamp(caretOffset, 0, newLength), 0);
+        }
+
+        return true;
     }
 
     public void Dispose()
@@ -264,6 +365,13 @@ public partial class DocumentTabView : UserControl, IDisposable
         }
 
         _textMateInstallation?.Dispose();
+        if (_markdownPreview is not null)
+        {
+            _markdownPreview.FileLinkRequested -= OnPreviewFileLinkRequested;
+            _markdownPreview.Dispose();
+            _markdownPreview = null;
+        }
+
         PreviewHost.Content = null;
     }
 
@@ -284,7 +392,7 @@ public partial class DocumentTabView : UserControl, IDisposable
 
     private void OnSessionLanguageChanged(object? sender, EventArgs e)
     {
-        if (_session is not null)
+        if (_session is not null && _activated)
         {
             ApplyLanguage(_session.Language);
         }
@@ -321,7 +429,7 @@ public partial class DocumentTabView : UserControl, IDisposable
             _foldingTimer.Start();
         }
 
-        if (_previewVisible)
+        if (_previewVisible && _activated)
         {
             _previewTimer.Stop();
             _previewTimer.Start();
@@ -359,6 +467,11 @@ public partial class DocumentTabView : UserControl, IDisposable
         }
     }
 
+    private SearchPanel EnsureSearchPanel()
+    {
+        return _searchPanel ??= SearchPanel.Install(Editor);
+    }
+
     private void EnsurePreviewInitialized()
     {
         if (_previewInitialized)
@@ -366,26 +479,48 @@ public partial class DocumentTabView : UserControl, IDisposable
             return;
         }
 
-        _markdownBuilder = new ObservableStringBuilder();
-        _markdownRenderer = new MarkdownRenderer
-        {
-            MarkdownBuilder = _markdownBuilder,
-            ImageBasePath = GetImageBasePath()
-        };
-
-        PreviewHost.Content = _markdownRenderer;
+        _markdownPreview = new MarkdownPreviewHost(GetImageBasePath(), _session?.FilePath);
+        _markdownPreview.FileLinkRequested += OnPreviewFileLinkRequested;
+        PreviewHost.Content = _markdownPreview.View;
         _previewInitialized = true;
     }
 
-    private void UpdateMarkdownPreview()
+    private void ShowPreviewPane(bool resetScroll)
     {
-        if (!_previewVisible || _markdownBuilder is null || _session is null)
+        if (_disposed || !_activated || !_previewVisible)
         {
             return;
         }
 
-        _markdownBuilder.Clear();
-        _markdownBuilder.Append(_session.Document.Text);
+        EnsurePreviewInitialized();
+        PreviewPane.IsVisible = true;
+        PreviewSplitter.IsVisible = true;
+        RootGrid.ColumnDefinitions[1].Width = new GridLength(5);
+        RootGrid.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
+        UpdateMarkdownPreview();
+
+        if (resetScroll)
+        {
+            PreviewScrollViewer.Offset = new Vector(0, 0);
+        }
+    }
+
+    private void HidePreviewPane()
+    {
+        PreviewPane.IsVisible = false;
+        PreviewSplitter.IsVisible = false;
+        RootGrid.ColumnDefinitions[1].Width = new GridLength(0);
+        RootGrid.ColumnDefinitions[2].Width = new GridLength(0);
+    }
+
+    private void UpdateMarkdownPreview()
+    {
+        if (!_previewVisible || _markdownPreview is null || _session is null)
+        {
+            return;
+        }
+
+        _markdownPreview.SetMarkdown(_session.Document.Text);
     }
 
     private string? GetImageBasePath()
@@ -393,6 +528,11 @@ public partial class DocumentTabView : UserControl, IDisposable
         return _session?.FilePath is { Length: > 0 } path
             ? Path.GetDirectoryName(path)
             : null;
+    }
+
+    private void OnPreviewFileLinkRequested(object? sender, string path)
+    {
+        FileLinkRequested?.Invoke(this, path);
     }
 
     private void OnCursorChanged(object? sender, EventArgs e)

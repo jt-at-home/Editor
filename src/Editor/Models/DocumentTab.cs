@@ -69,6 +69,8 @@ public sealed class DocumentTab : IDisposable
 
     public event EventHandler? CloseRequested;
 
+    public event EventHandler? PreviewToggleRequested;
+
     public event EventHandler? StateChanged;
 
     public event EventHandler? CursorChanged;
@@ -187,7 +189,7 @@ public sealed class DocumentTab : IDisposable
 
     private void OnHeaderPreviewRequested(object? sender, EventArgs e)
     {
-        View.TogglePreview();
+        PreviewToggleRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void UpdateHeader()

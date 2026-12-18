@@ -92,6 +92,7 @@ dotnet publish "$repo_root/src/Editor/Editor.csproj" \
     -r linux-x64 \
     --self-contained true \
     -p:PublishSingleFile=false \
+    -p:PublishReadyToRun=true \
     -p:DebugType=None \
     -p:DebugSymbols=false \
     -o "$staging/app" \
