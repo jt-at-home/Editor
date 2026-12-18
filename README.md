@@ -228,15 +228,15 @@ Download the latest `Editor-<version>-x86_64.AppImage`, make it executable, and
 run it:
 
 ```bash
-chmod +x Editor-0.1.1-x86_64.AppImage
-./Editor-0.1.1-x86_64.AppImage
+chmod +x Editor-0.1.2-x86_64.AppImage
+./Editor-0.1.2-x86_64.AppImage
 ```
 
 The AppImage is self-contained and does not require the .NET SDK. It uses FUSE 2;
 if FUSE is unavailable, run it with:
 
 ```bash
-APPIMAGE_EXTRACT_AND_RUN=1 ./Editor-0.1.1-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./Editor-0.1.2-x86_64.AppImage
 ```
 
 The AppImage embeds GitHub-release update information, and every release includes
