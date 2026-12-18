@@ -49,6 +49,7 @@ public sealed class DocumentTab : IDisposable
 
         Header.CloseRequested += OnHeaderCloseRequested;
         Header.PreviewRequested += OnHeaderPreviewRequested;
+        Header.ReloadRequested += OnHeaderReloadRequested;
         Session.StateChanged += OnSessionStateChanged;
         Session.Document.TextChanged += OnDocumentTextChanged;
         View.CursorChanged += OnViewCursorChanged;
@@ -70,6 +71,8 @@ public sealed class DocumentTab : IDisposable
     public event EventHandler? CloseRequested;
 
     public event EventHandler? PreviewToggleRequested;
+
+    public event EventHandler? ReloadRequested;
 
     public event EventHandler? StateChanged;
 
@@ -150,6 +153,7 @@ public sealed class DocumentTab : IDisposable
 
         Header.CloseRequested -= OnHeaderCloseRequested;
         Header.PreviewRequested -= OnHeaderPreviewRequested;
+        Header.ReloadRequested -= OnHeaderReloadRequested;
         Session.StateChanged -= OnSessionStateChanged;
         Session.Document.TextChanged -= OnDocumentTextChanged;
         View.CursorChanged -= OnViewCursorChanged;
@@ -190,6 +194,11 @@ public sealed class DocumentTab : IDisposable
     private void OnHeaderPreviewRequested(object? sender, EventArgs e)
     {
         PreviewToggleRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnHeaderReloadRequested(object? sender, EventArgs e)
+    {
+        ReloadRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void UpdateHeader()

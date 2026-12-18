@@ -9,6 +9,7 @@ Publishes Editor as a self-contained Linux x64 application and installs it
 for the current user:
   application  ~/.local/lib/editor (override: EDITOR_INSTALL_DIR)
   launcher    ${XDG_DATA_HOME:-~/.local/share}/applications/editor.desktop
+  icon        ${XDG_DATA_HOME:-~/.local/share}/icons/hicolor/scalable/apps/editor.svg
 
 The app is registered as a handler for the MIME types listed in
 packaging/mime-types.txt. Existing default applications are only changed when
@@ -45,6 +46,8 @@ die() {
 command -v dotnet >/dev/null 2>&1 || die "the .NET SDK ('dotnet') is required to build the application"
 [ -f "$script_dir/mime-types.txt" ] || die "missing $script_dir/mime-types.txt"
 [ -f "$script_dir/editor.desktop.in" ] || die "missing $script_dir/editor.desktop.in"
+[ -f "$script_dir/icons/editor.svg" ] || die "missing $script_dir/icons/editor.svg"
+[ -f "$script_dir/icons/editor.png" ] || die "missing $script_dir/icons/editor.png"
 
 if [ "$set_default" = true ] && ! command -v xdg-mime >/dev/null 2>&1; then
     die "--set-default requires xdg-mime"
@@ -54,6 +57,9 @@ install_dir="${EDITOR_INSTALL_DIR:-${HOME}/.local/lib/editor}"
 data_home="${XDG_DATA_HOME:-${HOME}/.local/share}"
 applications_dir="${data_home}/applications"
 desktop_destination="${applications_dir}/editor.desktop"
+icons_dir="${data_home}/icons"
+icon_destination="${icons_dir}/hicolor/scalable/apps/editor.svg"
+icon_png_destination="${icons_dir}/hicolor/256x256/apps/editor.png"
 
 case "$install_dir" in
     ""|"/"|"$HOME"|"$HOME/")
@@ -63,6 +69,8 @@ esac
 
 install_dir="$(realpath -m -- "$install_dir")"
 desktop_destination="$(realpath -m -- "$desktop_destination")"
+icon_destination="$(realpath -m -- "$icon_destination")"
+icon_png_destination="$(realpath -m -- "$icon_png_destination")"
 
 mime_types=()
 while IFS= read -r line; do
@@ -100,6 +108,8 @@ dotnet publish "$repo_root/src/Editor/Editor.csproj" \
 
 mkdir -p "$(dirname -- "$install_dir")"
 mkdir -p "$applications_dir"
+mkdir -p "$(dirname -- "$icon_destination")"
+mkdir -p "$(dirname -- "$icon_png_destination")"
 
 # Install the application directory by swapping in a complete new copy.
 new_install_dir="${install_dir}.new.$$"
@@ -128,6 +138,12 @@ sed \
     -e "s|@MIMETYPES@|$mime_escaped|g" \
     "$script_dir/editor.desktop.in" > "$desktop_destination"
 chmod 644 -- "$desktop_destination"
+install -m 644 -- "$script_dir/icons/editor.svg" "$icon_destination"
+install -m 644 -- "$script_dir/icons/editor.png" "$icon_png_destination"
+
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f "$icons_dir/hicolor" || true
+fi
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
     desktop-file-validate "$desktop_destination"
@@ -159,4 +175,5 @@ fi
 
 echo "Installed application: $install_dir"
 echo "Desktop entry:         $desktop_destination"
+echo "Application icon:      $icon_destination"
 echo "Launch Editor from the application menu or choose it in a file's Open With menu."

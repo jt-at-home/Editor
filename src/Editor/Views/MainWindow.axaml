@@ -39,6 +39,7 @@
                 <Separator />
                 <MenuItem x:Name="SaveMenuItem" Header="_Save" InputGesture="Ctrl+S" Click="OnSaveClick" />
                 <MenuItem x:Name="SaveAsMenuItem" Header="Save _As..." InputGesture="Ctrl+Shift+S" Click="OnSaveAsClick" />
+                <MenuItem x:Name="SaveAllMenuItem" Header="Save A_ll" InputGesture="Ctrl+Alt+S" Click="OnSaveAllClick" />
                 <Separator />
                 <MenuItem x:Name="CloseTabMenuItem" Header="_Close Tab" InputGesture="Ctrl+W" Click="OnCloseTabClick" />
                 <Separator />
@@ -61,6 +62,11 @@
             <MenuItem Header="_View">
                 <MenuItem x:Name="TogglePreviewMenuItem" Header="Toggle Markdown _Preview" Click="OnTogglePreviewClick" />
                 <Separator />
+                <MenuItem Header="_Theme">
+                    <MenuItem x:Name="SystemThemeMenuItem" Header="_System" ToggleType="Radio" GroupName="EditorTheme" Click="OnSystemThemeClick" />
+                    <MenuItem x:Name="LightThemeMenuItem" Header="_Light" ToggleType="Radio" GroupName="EditorTheme" Click="OnLightThemeClick" />
+                    <MenuItem x:Name="DarkThemeMenuItem" Header="_Dark" ToggleType="Radio" GroupName="EditorTheme" Click="OnDarkThemeClick" />
+                </MenuItem>
                 <MenuItem x:Name="FontsMenuItem" Header="_Fonts..." Click="OnFontsClick" />
                 <MenuItem Header="_Zoom">
                     <MenuItem x:Name="ZoomInMenuItem" Header="Zoom _In" InputGesture="Ctrl++" Click="OnZoomInClick" />

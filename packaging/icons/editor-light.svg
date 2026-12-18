@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#111111" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <mask id="pageCut" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#111111" />
+      <g fill="#000000" stroke="#000000" stroke-width="3">
+        <g transform="translate(36.5 27.5) rotate(45)">
+          <rect x="-4" y="-26" width="8" height="9" rx="1.5" />
+          <rect x="-4" y="-15" width="8" height="29" rx="1.5" />
+          <path d="M-4 15 L0 25 L4 15 Z" />
+        </g>
+      </g>
+    </mask>
+  </defs>
+  <g mask="url(#pageCut)">
+    <rect x="5" y="5" width="41" height="53" rx="4" />
+    <path d="M13 11.5 H40" />
+    <path d="M13 18 H33.4" />
+    <path d="M13 24.3 H27" />
+    <path d="M13 30.8 H20.5" />
+    <path d="M13 37.1 H15.6" />
+  </g>
+  <g transform="translate(36.5 27.5) rotate(45)">
+    <rect x="-3" y="-25" width="6" height="7" rx="1.5" />
+    <rect x="-3" y="-15" width="6" height="27" rx="1.5" />
+    <path d="M-3 15 L0 24 L3 15 Z" />
+  </g>
+</svg>

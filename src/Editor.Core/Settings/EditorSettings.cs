@@ -1,5 +1,12 @@
 namespace Editor.Core.Settings;
 
+public enum EditorTheme
+{
+    System,
+    Light,
+    Dark
+}
+
 /// <summary>
 /// Global appearance preferences. Font sizes are base sizes; the effective
 /// display size is multiplied by <see cref="Zoom"/>.
@@ -16,6 +23,8 @@ public sealed record EditorSettings
     public const double ZoomStep = 0.1;
 
     public int Version { get; init; } = CurrentVersion;
+
+    public EditorTheme Theme { get; init; } = EditorTheme.System;
 
     public string? EditorFontFamily { get; init; }
 
@@ -34,6 +43,7 @@ public sealed record EditorSettings
         return this with
         {
             Version = CurrentVersion,
+            Theme = Enum.IsDefined(Theme) ? Theme : EditorTheme.System,
             EditorFontFamily = NormalizeFamily(EditorFontFamily),
             EditorFontSize = NormalizeFontSize(EditorFontSize),
             PreviewFontFamily = NormalizeFamily(PreviewFontFamily),

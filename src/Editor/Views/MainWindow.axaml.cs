@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -21,9 +22,14 @@ public partial class MainWindow : Window
 {
     private readonly IDraftStore _draftStore;
     private readonly FileEditorSettingsStore _settingsStore;
+    private readonly DocumentFileChangeService _fileChanges;
+    private readonly WindowIcon _lightThemeWindowIcon;
+    private readonly WindowIcon _darkThemeWindowIcon;
     private readonly IReadOnlyList<string> _startupFiles;
     private readonly List<DocumentTab> _tabs = [];
     private readonly Dictionary<DocumentTab, CancellationTokenSource> _formatOperations = [];
+    private readonly HashSet<DocumentTab> _reloadOperations = [];
+    private bool _saveAllInProgress;
     private readonly StringComparer _pathComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
@@ -47,9 +53,19 @@ public partial class MainWindow : Window
     {
         _startupFiles = startupFiles;
         InitializeComponent();
+        _lightThemeWindowIcon = LoadWindowIcon("avares://Editor/Assets/editor-light.png");
+        _darkThemeWindowIcon = LoadWindowIcon("avares://Editor/Assets/editor-dark.png");
+        UpdateWindowIcon();
+        if (Application.Current?.PlatformSettings is { } platformSettings)
+        {
+            platformSettings.ColorValuesChanged += OnPlatformColorValuesChanged;
+        }
 
         _draftStore = new FileDraftStore(EditorStatePaths.GetDraftDirectory());
         _settingsStore = new FileEditorSettingsStore(EditorStatePaths.GetSettingsFilePath());
+        _fileChanges = new DocumentFileChangeService();
+        _fileChanges.StateChanged += OnFileChangeStateChanged;
+        _fileChanges.Start();
 
         AddHandler(
             PointerWheelChangedEvent,
@@ -119,12 +135,20 @@ public partial class MainWindow : Window
             }
         }
 
+        if (Application.Current?.PlatformSettings is { } platformSettings)
+        {
+            platformSettings.ColorValuesChanged -= OnPlatformColorValuesChanged;
+        }
+
+        _fileChanges.StateChanged -= OnFileChangeStateChanged;
+        _fileChanges.Dispose();
         CancelAllFormatting();
 
         foreach (var tab in _tabs.ToArray())
         {
             tab.CloseRequested -= OnTabCloseRequested;
             tab.PreviewToggleRequested -= OnTabPreviewToggleRequested;
+            tab.ReloadRequested -= OnTabReloadRequested;
             tab.View.FileLinkRequested -= OnDocumentFileLinkRequested;
             tab.StateChanged -= OnTabStateChanged;
             tab.CursorChanged -= OnTabCursorChanged;
@@ -164,6 +188,29 @@ public partial class MainWindow : Window
         }
 
         e.Handled = true;
+    }
+
+    private static WindowIcon LoadWindowIcon(string assetUri)
+    {
+        using var stream = AssetLoader.Open(new Uri(assetUri));
+        return new WindowIcon(stream);
+    }
+
+    private void UpdateWindowIcon()
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        Icon = Application.Current?.PlatformSettings?.GetColorValues().ThemeVariant == PlatformThemeVariant.Dark
+            ? _darkThemeWindowIcon
+            : _lightThemeWindowIcon;
+    }
+
+    private void OnPlatformColorValuesChanged(object? sender, PlatformColorValues e)
+    {
+        Dispatcher.UIThread.Post(UpdateWindowIcon);
     }
 
     private static ThemeName GetPreferredThemeName()
@@ -246,6 +293,11 @@ public partial class MainWindow : Window
         await SaveActiveDocumentAsync(saveAs: true);
     }
 
+    private async void OnSaveAllClick(object? sender, RoutedEventArgs e)
+    {
+        await SaveAllAsync();
+    }
+
     private async void OnCloseTabClick(object? sender, RoutedEventArgs e)
     {
         await CloseActiveTabAsync();
@@ -285,6 +337,25 @@ public partial class MainWindow : Window
     private void OnTogglePreviewClick(object? sender, RoutedEventArgs e)
     {
         ActiveTab?.View.TogglePreview();
+    }
+
+    private void OnSystemThemeClick(object? sender, RoutedEventArgs e) => SetTheme(EditorTheme.System);
+
+    private void OnLightThemeClick(object? sender, RoutedEventArgs e) => SetTheme(EditorTheme.Light);
+
+    private void OnDarkThemeClick(object? sender, RoutedEventArgs e) => SetTheme(EditorTheme.Dark);
+
+    private void SetTheme(EditorTheme theme)
+    {
+        var next = (_settings with { Theme = theme }).Normalize();
+        if (next.Theme == _settings.Theme)
+        {
+            return;
+        }
+
+        _settings = next;
+        ApplySettingsToWindow();
+        SaveSettingsBestEffort();
     }
 
     private async void OnFontsClick(object? sender, RoutedEventArgs e)
@@ -336,6 +407,7 @@ public partial class MainWindow : Window
 
     private void ApplySettingsToWindow()
     {
+        ApplyTheme(_settings.Theme);
         MarkdownPreviewRuntime.SetPreviewTypography(_settings);
 
         foreach (var tab in _tabs)
@@ -344,6 +416,21 @@ public partial class MainWindow : Window
         }
 
         UpdateSettingsUi();
+    }
+
+    private static void ApplyTheme(EditorTheme theme)
+    {
+        if (Application.Current is not { } application)
+        {
+            return;
+        }
+
+        application.RequestedThemeVariant = theme switch
+        {
+            EditorTheme.Light => ThemeVariant.Light,
+            EditorTheme.Dark => ThemeVariant.Dark,
+            _ => ThemeVariant.Default
+        };
     }
 
     private void ApplySettingsToTab(DocumentTab tab)
@@ -355,6 +442,9 @@ public partial class MainWindow : Window
 
     private void UpdateSettingsUi()
     {
+        SystemThemeMenuItem.IsChecked = _settings.Theme == EditorTheme.System;
+        LightThemeMenuItem.IsChecked = _settings.Theme == EditorTheme.Light;
+        DarkThemeMenuItem.IsChecked = _settings.Theme == EditorTheme.Dark;
         ZoomStatusText.Text = $"Zoom: {Math.Round(_settings.Zoom * 100):0}%";
         ZoomInMenuItem.IsEnabled = _settings.Zoom < EditorSettings.MaxZoom - 0.0001;
         ZoomOutMenuItem.IsEnabled = _settings.Zoom > EditorSettings.MinZoom + 0.0001;
@@ -386,6 +476,158 @@ public partial class MainWindow : Window
         if (sender is DocumentTab tab)
         {
             await CloseTabAsync(tab);
+        }
+    }
+
+    private async void OnTabReloadRequested(object? sender, EventArgs e)
+    {
+        if (sender is DocumentTab tab)
+        {
+            await ReloadDocumentAsync(tab);
+        }
+    }
+
+    private void OnFileChangeStateChanged(object? sender, EventArgs e)
+    {
+        if (!_isClosed)
+        {
+            UpdateFileChangeIndicators();
+        }
+    }
+
+    private void UpdateFileChangeIndicators()
+    {
+        foreach (var tab in _tabs)
+        {
+            if (tab.Session.FilePath is { } path && _fileChanges.GetState(path) is { } state)
+            {
+                tab.Header.SetFileChange(state.HasExternalChanges, state.IsMissing);
+            }
+            else
+            {
+                tab.Header.SetFileChange(false, false);
+            }
+        }
+    }
+
+    private async Task ReloadDocumentAsync(DocumentTab tab)
+    {
+        if (_isClosed || !_tabs.Contains(tab) || !_reloadOperations.Add(tab))
+        {
+            return;
+        }
+
+        try
+        {
+            var session = tab.Session;
+            if (session.FilePath is not { } path)
+            {
+                return;
+            }
+
+            if (session.IsDirty)
+            {
+                var discard = await ConfirmReloadAsync(session);
+                if (!discard || _isClosed || !_tabs.Contains(tab))
+                {
+                    return;
+                }
+            }
+
+            CancelFormattingForTab(tab);
+
+            var caretOffset = tab.View.CaretOffset;
+            var selectionStart = tab.View.SelectionStart;
+            var selectionLength = tab.View.SelectionLength;
+            var previewVisible = tab.View.IsPreviewVisible;
+
+            try
+            {
+                await using var stream = new FileStream(
+                    path,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite,
+                    4096,
+                    FileOptions.Asynchronous);
+                await session.ReloadFileAsync(stream);
+            }
+            catch (Exception exception) when (IsFileException(exception))
+            {
+                await ShowMessageAsync(
+                    $"The document could not be reloaded from \"{path}\".\n\n{exception.Message}",
+                    "Reload failed");
+                return;
+            }
+
+            if (_isClosed || !_tabs.Contains(tab))
+            {
+                return;
+            }
+
+            tab.View.RestoreEditorState(caretOffset, selectionStart, selectionLength, previewVisible);
+            await TryTrackFileAsync(path);
+            tab.RefreshMarkdownBasePath();
+            UpdateFileChangeIndicators();
+            UpdateActiveDocumentUi();
+
+            if (ReferenceEquals(tab, ActiveTab))
+            {
+                FocusActiveEditorAfterLayout();
+            }
+        }
+        finally
+        {
+            _reloadOperations.Remove(tab);
+        }
+    }
+
+    private async Task<bool> ConfirmReloadAsync(DocumentSession session)
+    {
+        var dialog = new ConfirmationDialog
+        {
+            Title = "Reload from disk",
+            Message =
+                $"\"{session.Title}\" has unsaved changes. Reloading will discard them and load the saved file from disk.",
+            ConfirmLabel = "Discard and Reload"
+        };
+
+        return await dialog.ShowDialog<bool>(this);
+    }
+
+    private async Task TryTrackFileAsync(string filePath)
+    {
+        try
+        {
+            await _fileChanges.TrackAsync(filePath);
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceError($"Could not track open file '{filePath}': {exception}");
+        }
+    }
+
+    private async Task TryAcknowledgeFileAsync(string filePath)
+    {
+        try
+        {
+            await _fileChanges.AcknowledgeAsync(filePath);
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceError($"Could not acknowledge open file '{filePath}': {exception}");
+        }
+    }
+
+    private async Task TryUntrackFileAsync(string filePath)
+    {
+        try
+        {
+            await _fileChanges.UntrackAsync(filePath);
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceError($"Could not stop tracking open file '{filePath}': {exception}");
         }
     }
 
@@ -423,9 +665,18 @@ public partial class MainWindow : Window
 
     private void OnTabStateChanged(object? sender, EventArgs e)
     {
-        if (sender is DocumentTab tab && ReferenceEquals(tab, ActiveTab))
+        if (sender is not DocumentTab tab)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(tab, ActiveTab))
         {
             UpdateActiveDocumentUi();
+        }
+        else
+        {
+            UpdateSaveAllMenuState();
         }
     }
 
@@ -562,6 +813,7 @@ public partial class MainWindow : Window
 
         SaveMenuItem.IsEnabled = hasDocument && (session!.IsDirty || session.IsUntitled);
         SaveAsMenuItem.IsEnabled = hasDocument;
+        UpdateSaveAllMenuState();
         CloseTabMenuItem.IsEnabled = hasDocument;
 
         UndoMenuItem.IsEnabled = hasDocument;
@@ -595,6 +847,7 @@ public partial class MainWindow : Window
 
         tab.CloseRequested += OnTabCloseRequested;
         tab.PreviewToggleRequested += OnTabPreviewToggleRequested;
+        tab.ReloadRequested += OnTabReloadRequested;
         tab.View.FileLinkRequested += OnDocumentFileLinkRequested;
         tab.StateChanged += OnTabStateChanged;
         tab.CursorChanged += OnTabCursorChanged;
@@ -612,7 +865,7 @@ public partial class MainWindow : Window
         return tab;
     }
 
-    private void RemoveDocumentTab(DocumentTab tab)
+    private async Task RemoveDocumentTabAsync(DocumentTab tab)
     {
         var index = _tabs.IndexOf(tab);
         if (index < 0)
@@ -625,12 +878,18 @@ public partial class MainWindow : Window
 
         tab.CloseRequested -= OnTabCloseRequested;
         tab.PreviewToggleRequested -= OnTabPreviewToggleRequested;
+        tab.ReloadRequested -= OnTabReloadRequested;
         tab.View.FileLinkRequested -= OnDocumentFileLinkRequested;
         tab.StateChanged -= OnTabStateChanged;
         tab.CursorChanged -= OnTabCursorChanged;
 
         _tabs.RemoveAt(index);
         DocumentTabs.Items.Remove(tab.TabItem);
+        if (tab.Session.FilePath is { } path)
+        {
+            await TryUntrackFileAsync(path);
+        }
+
         tab.Dispose();
 
         if (_tabs.Count == 0)
@@ -806,6 +1065,9 @@ public partial class MainWindow : Window
             }
         };
 
+        var reload = new MenuItem { Header = "Reload from Disk" };
+        reload.Click += async (_, _) => await ReloadDocumentAsync(tab);
+
         var close = new MenuItem { Header = "Close" };
         close.Click += async (_, _) => await CloseTabAsync(tab);
 
@@ -843,6 +1105,7 @@ public partial class MainWindow : Window
 
         state.CopyFileName = copyFileName;
         state.CopyFilePath = copyFilePath;
+        state.Reload = reload;
         state.Close = close;
         state.CloseOthers = closeOthers;
         state.CloseLeft = closeLeft;
@@ -851,6 +1114,8 @@ public partial class MainWindow : Window
 
         state.Menu.Items.Add(copyFileName);
         state.Menu.Items.Add(copyFilePath);
+        state.Menu.Items.Add(new Separator());
+        state.Menu.Items.Add(reload);
         state.Menu.Items.Add(new Separator());
         state.Menu.Items.Add(close);
         state.Menu.Items.Add(closeOthers);
@@ -868,6 +1133,7 @@ public partial class MainWindow : Window
 
         state.CopyFileName!.IsEnabled = hasFilePath;
         state.CopyFilePath!.IsEnabled = hasFilePath;
+        state.Reload!.IsEnabled = hasFilePath;
         state.Close!.IsEnabled = index >= 0;
         state.CloseOthers!.IsEnabled = _tabs.Count > 1;
         state.CloseLeft!.IsEnabled = index > 0;
@@ -1063,6 +1329,7 @@ public partial class MainWindow : Window
                 await session.LoadFileAsync(stream, normalizedPath);
 
                 var tab = AddDocumentTab(session, draftId: null, select: false);
+                await TryTrackFileAsync(normalizedPath);
                 if (firstOpened is null)
                 {
                     firstOpened = tab;
@@ -1131,9 +1398,64 @@ public partial class MainWindow : Window
         return ActiveTab is { } tab && await SaveDocumentAsync(tab, saveAs);
     }
 
-    private async Task<bool> SaveDocumentAsync(DocumentTab tab, bool saveAs)
+    private async Task SaveAllAsync()
+    {
+        if (_isClosed || _saveAllInProgress)
+        {
+            return;
+        }
+
+        var candidates = _tabs
+            .Where(tab => HasUnsavedContent(tab.Session))
+            .ToArray();
+        if (candidates.Length == 0)
+        {
+            return;
+        }
+
+        _saveAllInProgress = true;
+        try
+        {
+            await _fileChanges.PollNowAsync();
+            var externallyChanged = candidates
+                .Select(tab => tab.Session)
+                .Where(session => session.FilePath is { } path
+                    && _fileChanges.GetState(path) is FileChangeState { HasExternalChanges: true })
+                .ToArray();
+
+            if (externallyChanged.Length > 0
+                && !await ConfirmOverwriteExternalChangesAsync(externallyChanged, saveAll: true))
+            {
+                return;
+            }
+
+            foreach (var tab in candidates)
+            {
+                if (_isClosed || !_tabs.Contains(tab))
+                {
+                    continue;
+                }
+
+                if (!await SaveDocumentAsync(tab, saveAs: false, promptOnExternalChanges: false))
+                {
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            _saveAllInProgress = false;
+            UpdateSaveAllMenuState();
+        }
+    }
+
+    private async Task<bool> SaveDocumentAsync(
+        DocumentTab tab,
+        bool saveAs,
+        bool promptOnExternalChanges = true)
     {
         var session = tab.Session;
+        var previousPath = session.FilePath;
         var wasUntitled = session.IsUntitled;
         string targetPath;
 
@@ -1185,6 +1507,18 @@ public partial class MainWindow : Window
             targetPath = session.FilePath;
         }
 
+        if (promptOnExternalChanges
+            && previousPath is not null
+            && _pathComparer.Equals(previousPath, targetPath))
+        {
+            await _fileChanges.PollNowAsync();
+            if (_fileChanges.GetState(targetPath) is FileChangeState { HasExternalChanges: true }
+                && !await ConfirmOverwriteExternalChangesAsync([session]))
+            {
+                return false;
+            }
+        }
+
         try
         {
             await using var stream = new FileStream(
@@ -1209,6 +1543,20 @@ public partial class MainWindow : Window
             session.ApplySavedFilePath(targetPath);
         }
 
+        if (previousPath is null || !_pathComparer.Equals(previousPath, targetPath))
+        {
+            if (previousPath is not null)
+            {
+                await TryUntrackFileAsync(previousPath);
+            }
+
+            await TryTrackFileAsync(targetPath);
+        }
+        else
+        {
+            await TryAcknowledgeFileAsync(targetPath);
+        }
+
         if (tab.DraftId is not null)
         {
             try
@@ -1226,6 +1574,46 @@ public partial class MainWindow : Window
         tab.RefreshMarkdownBasePath();
         UpdateActiveDocumentUi();
         return true;
+    }
+
+    private async Task<bool> ConfirmOverwriteExternalChangesAsync(
+        IReadOnlyList<DocumentSession> sessions,
+        bool saveAll = false)
+    {
+        string message;
+        if (sessions.Count == 1)
+        {
+            message =
+                $"\"{sessions[0].Title}\" has changed or was removed from disk since it was opened. "
+                + "Saving will overwrite or recreate it.";
+        }
+        else
+        {
+            var names = string.Join("\n", sessions.Select(session => $"• {session.Title}"));
+            message =
+                "The following files have changed or were removed from disk since they were opened:\n\n"
+                + names
+                + "\n\nSaving will overwrite or recreate them.";
+        }
+
+        var dialog = new ConfirmationDialog
+        {
+            Title = "Overwrite changes on disk?",
+            Message = message,
+            ConfirmLabel = saveAll ? "Overwrite and Save All" : "Overwrite and Save"
+        };
+
+        return await dialog.ShowDialog<bool>(this);
+    }
+
+    private static bool HasUnsavedContent(DocumentSession session)
+    {
+        return session.IsDirty || (session.IsUntitled && session.Document.TextLength > 0);
+    }
+
+    private void UpdateSaveAllMenuState()
+    {
+        SaveAllMenuItem.IsEnabled = _tabs.Any(tab => HasUnsavedContent(tab.Session));
     }
 
     private static string GetSuggestedFileName(DocumentSession session)
@@ -1261,10 +1649,8 @@ public partial class MainWindow : Window
 
         CancelFormattingForTab(tab);
         var session = tab.Session;
-        var hasUnsavedContent = session.IsDirty
-            || (session.IsUntitled && session.Document.TextLength > 0);
 
-        if (hasUnsavedContent)
+        if (HasUnsavedContent(session))
         {
             var message = session.IsUntitled
                 ? $"Save changes to \"{session.Title}\"? Closing this tab discards its cached draft."
@@ -1299,7 +1685,7 @@ public partial class MainWindow : Window
             }
         }
 
-        RemoveDocumentTab(tab);
+        await RemoveDocumentTabAsync(tab);
         return true;
     }
 
@@ -1396,6 +1782,13 @@ public partial class MainWindow : Window
     {
         var hasControl = (e.KeyModifiers & KeyModifiers.Control) != 0;
         var hasShift = (e.KeyModifiers & KeyModifiers.Shift) != 0;
+        var hasAlt = (e.KeyModifiers & KeyModifiers.Alt) != 0;
+
+        if (hasControl && hasAlt && !hasShift && e.Key == Key.S)
+        {
+            _ = SaveAllAsync();
+            return true;
+        }
 
         if (hasControl && !hasShift)
         {
@@ -1504,6 +1897,8 @@ public partial class MainWindow : Window
         public MenuItem? CopyFileName { get; set; }
 
         public MenuItem? CopyFilePath { get; set; }
+
+        public MenuItem? Reload { get; set; }
 
         public MenuItem? Close { get; set; }
 

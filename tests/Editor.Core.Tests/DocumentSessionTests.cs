@@ -95,6 +95,51 @@ public sealed class DocumentSessionTests
     }
 
     [Fact]
+    public async Task Reload_replaces_content_clears_dirty_and_preserves_manual_language()
+    {
+        var session = new DocumentSession(Catalog);
+        await session.LoadFileAsync(
+            new MemoryStream(Encoding.UTF8.GetBytes("first")),
+            "/tmp/script.py");
+        session.SetLanguage(Catalog.FindById("csharp")!);
+        session.Document.Text = "local edit";
+        Assert.True(session.IsDirty);
+
+        await session.ReloadFileAsync(new MemoryStream(Encoding.UTF8.GetBytes("from disk")));
+
+        Assert.Equal("from disk", session.Document.Text);
+        Assert.False(session.IsDirty);
+        Assert.False(session.Document.UndoStack.CanUndo);
+        Assert.Equal("csharp", session.Language.Id);
+        Assert.Equal(LanguageSelectionMode.Manual, session.LanguageMode);
+        Assert.Equal("/tmp/script.py", session.FilePath);
+    }
+
+    [Fact]
+    public async Task Reload_reads_encoding_and_bom_from_disk()
+    {
+        var session = new DocumentSession(Catalog);
+        await session.LoadFileAsync(
+            new MemoryStream(Encoding.UTF8.GetBytes("text")),
+            "/tmp/notes.md");
+
+        var bytes = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes("text")).ToArray();
+        await session.ReloadFileAsync(new MemoryStream(bytes));
+
+        Assert.True(session.HasBom);
+        Assert.Equal(Encoding.Unicode.CodePage, session.Encoding.CodePage);
+    }
+
+    [Fact]
+    public async Task Reload_requires_a_file_backed_document()
+    {
+        var session = new DocumentSession(Catalog, untitledNumber: 1);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => session.ReloadFileAsync(new MemoryStream()));
+    }
+
+    [Fact]
     public async Task Save_does_not_clear_newer_edits_made_while_write_is_in_progress()
     {
         var session = new DocumentSession(Catalog, untitledNumber: 1);

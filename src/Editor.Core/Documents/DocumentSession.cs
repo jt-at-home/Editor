@@ -101,6 +101,45 @@ public sealed class DocumentSession
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// Replaces the document contents from disk while keeping the current file
+    /// identity and language selection. Undo history is discarded.
+    /// </summary>
+    public async Task ReloadFileAsync(Stream stream, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        if (FilePath is null)
+        {
+            throw new InvalidOperationException("Only file-backed documents can be reloaded.");
+        }
+
+        var content = await TextFileCodec.ReadAsync(stream, cancellationToken);
+        Encoding = content.Encoding;
+        HasBom = content.HasBom;
+
+        _suppressDirty = true;
+        try
+        {
+            Document.Text = content.Text;
+        }
+        finally
+        {
+            _suppressDirty = false;
+        }
+
+        Document.UndoStack.ClearAll();
+        _editVersion++;
+        var wasDirty = _isDirty;
+        _isDirty = false;
+
+        if (wasDirty)
+        {
+            DirtyChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     public async Task SaveAsync(Stream stream, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);

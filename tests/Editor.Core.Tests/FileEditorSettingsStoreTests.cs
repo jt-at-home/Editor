@@ -15,6 +15,7 @@ public sealed class FileEditorSettingsStoreTests
             var store = new FileEditorSettingsStore(path);
             var settings = new EditorSettings
             {
+                Theme = EditorTheme.Dark,
                 EditorFontFamily = "DejaVu Sans Mono",
                 EditorFontSize = 16,
                 PreviewFontFamily = "Noto Serif",
@@ -138,15 +139,39 @@ public sealed class FileEditorSettingsStoreTests
     }
 
     [Fact]
+    public async Task Theme_is_serialized_by_name_and_loaded()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var path = Path.Combine(directory, "settings.json");
+            var store = new FileEditorSettingsStore(path);
+
+            await store.SaveAsync(new EditorSettings { Theme = EditorTheme.Light });
+            var json = await File.ReadAllTextAsync(path);
+            var loaded = await store.LoadAsync();
+
+            Assert.Contains("\"theme\": \"Light\"", json);
+            Assert.Equal(EditorTheme.Light, loaded.Theme);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Settings_normalize_invalid_values()
     {
         var settings = new EditorSettings
         {
+            Theme = (EditorTheme)99,
             EditorFontSize = double.NaN,
             PreviewFontSize = double.PositiveInfinity,
             Zoom = double.NaN
         }.Normalize();
 
+        Assert.Equal(EditorTheme.System, settings.Theme);
         Assert.Equal(EditorSettings.DefaultFontSize, settings.EditorFontSize);
         Assert.Equal(EditorSettings.DefaultFontSize, settings.PreviewFontSize);
         Assert.Equal(EditorSettings.DefaultZoom, settings.Zoom);

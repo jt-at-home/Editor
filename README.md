@@ -58,8 +58,19 @@ TextMate grammars and [LiveMarkdown.Avalonia](https://github.com/DearVa/LiveMark
   applies a shared 50–200% scale to both areas, with `Ctrl++`, `Ctrl+-`, `Ctrl+0`
   and Ctrl+wheel shortcuts and a status-bar zoom readout. Preferences and zoom
   persist across restarts. Preview code blocks stay monospaced.
-- Save, Save As and duplicate-open protection. File-backed documents prompt with
-  Save / Don't Save / Cancel when closing a dirty tab or the window.
+- **View > Theme** switches the application between the system theme, Light and
+  Dark. The choice persists; dialogs, the editor and the Markdown preview update
+  together, and the window/taskbar icon follows the desktop light or dark theme.
+- Open file-backed documents are monitored for external changes by a single
+  service. A changed or deleted file shows a reload indicator in its tab; click
+  it or use **Reload from Disk** in the tab context menu to load the on-disk
+  version. Reloading preserves the current language selection and caret, and asks
+  before discarding unsaved local changes. Saving a dirty file whose on-disk
+  contents changed first asks before overwriting those changes.
+- Save, Save As, **Save All** and duplicate-open protection. **Save All** saves
+  every dirty or non-empty untitled tab and asks once before overwriting any
+  externally changed files. File-backed documents prompt with Save / Don't Save /
+  Cancel when closing a dirty tab or the window.
 - A persistent cache for untitled documents. New unsaved documents are written
   continuously and restored automatically on the next launch, even when the
   window was closed normally. They are removed when explicitly discarded with
@@ -91,8 +102,8 @@ Untitled documents are a first-class persistence case:
   are opened, so both restored drafts and requested files can be open together.
 
 Settings live in the same state root as drafts. By default, drafts are under
-`${XDG_STATE_HOME:-$HOME/.local/state}/editor/drafts` and global font/zoom
-preferences are in
+`${XDG_STATE_HOME:-$HOME/.local/state}/editor/drafts` and global appearance
+preferences (theme, fonts and zoom) are in
 `${XDG_STATE_HOME:-$HOME/.local/state}/editor/settings.json`. Set
 `EDITOR_STATE_DIR` to override the state root (the installer and test runs can
 therefore use isolated state); drafts then live in `$EDITOR_STATE_DIR/drafts`
@@ -134,6 +145,7 @@ names. No formatter settings UI or auto-format-on-save is included.
 | New file | Ctrl+N |
 | Open... | Ctrl+O |
 | Save / Save As... | Ctrl+S / Ctrl+Shift+S |
+| Save All | Ctrl+Alt+S |
 | Close tab | Ctrl+W |
 | Exit | Ctrl+Q |
 | Find / Replace... | Ctrl+F / Ctrl+H |
@@ -177,13 +189,13 @@ The solution contains:
 | `src/Editor.Core` | Language catalog, folding strategies, document sessions, file codec, draft store and formatting |
 | `src/Editor` | Avalonia application: menu/status shell, tabs, editor view, preview and dialogs |
 | `tests/Editor.Core.Tests` | xUnit tests for the Core project |
-| `packaging` | Linux desktop entry template, MIME list and installer |
+| `packaging` | Linux desktop entry template, icon assets, MIME list and installer |
 | `docs` | README screenshot and a demo document for the preview |
 
 The Core test suite covers language detection and folding families, file codec
-round-trips, document sessions, draft and settings persistence, and formatting
-providers, including injected external-tool failures and timeouts. The UI is
-verified manually with the installed build on Linux/X11.
+round-trips, document sessions, draft and settings persistence, file-change
+tracking, and formatting providers, including injected external-tool failures
+and timeouts. The UI is verified manually with the installed build on Linux/X11.
 
 ## Install on Linux
 
@@ -197,7 +209,8 @@ packaging/install-linux.sh
 The script publishes a self-contained, ReadyToRun `linux-x64` application, then installs:
 
 - application directory: `~/.local/lib/editor` (override with `EDITOR_INSTALL_DIR`);
-- desktop entry: `${XDG_DATA_HOME:-~/.local/share}/applications/editor.desktop`.
+- desktop entry: `${XDG_DATA_HOME:-~/.local/share}/applications/editor.desktop`;
+- icon: `${XDG_DATA_HOME:-~/.local/share}/icons/hicolor/scalable/apps/editor.svg`.
 
 It registers Editor as an **available handler** for the MIME types listed in
 [`packaging/mime-types.txt`](packaging/mime-types.txt): plain text, Markdown,
@@ -212,9 +225,10 @@ packaging/install-linux.sh --set-default
 ```
 
 The flag is the only thing that calls `xdg-mime default`. The launcher uses the
-stock `accessories-text-editor` icon. The installer deliberately does not create
-an `editor` command on `PATH`; users launch it from the application menu, the
-Open With menu, or their file associations.
+installed pencil-and-notepad icon; the window/taskbar icon follows the desktop
+light or dark theme. The installer deliberately does not create an `editor`
+command on `PATH`; users launch it from the application menu, the Open With menu,
+or their file associations.
 
 The file-association list is curated rather than derived from every grammar
 extension. For example, `.ts` is not registered because Linux systems may map it
@@ -253,11 +267,16 @@ update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
   `MainWindow` for opening. A small HTML-to-Markdown preprocessor restores
   top-level raw HTML blocks, a custom line-break node makes Markdown soft breaks
   reflow, and an image-size node hook keeps HTML image dimensions aspect-aware.
-  `MainWindow` loads global font/zoom settings before restoring documents, applies
-  them to every existing and future tab, and serializes changes; the Fonts dialog
-  enumerates installed families on demand, while preview family, size and zoom
-  update dynamic LiveMarkdown resources without forcing the preview stack to
-  load. The editor context menu contains edit, fold, wrap and
+  `MainWindow` loads global theme, font and zoom settings before restoring
+  documents, applies them to every existing and future tab, and serializes
+  changes; the Fonts dialog enumerates installed families on demand, while
+  preview family, size and zoom update dynamic LiveMarkdown resources without
+  forcing the preview stack to load. A single `DocumentFileChangeService` polls
+  every open file-backed tab through `FileChangeTracker` and drives the reload
+  indicator; reloading preserves the language, caret and selection and requires
+  confirmation when the buffer has unsaved edits. Saves refresh the tracker first
+  and ask before overwriting external changes; Save All performs that preflight
+  once for all dirty files. The editor context menu contains edit, fold, wrap and
   format commands; the tab-header context menu contains copy and close
   operations. Both are built on first open. Dialogs are explicit modal windows
   with no MVVM framework.
@@ -275,9 +294,9 @@ update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 This project is intentionally focused on the desktop editing workflow described
 above. It does not implement single-instance IPC, restoring open file-backed
 tabs after a restart (only untitled drafts are restored), recent files, a general
-options UI beyond the Fonts dialog, external file-change watching, file trees,
-LSP/completion, git integration or installers for other platforms. Folding is a best-effort per
-language family, not a complete AST parser. Search is AvaloniaEdit's in-document
+options UI beyond the View menu appearance controls, file trees,
+LSP/completion, git integration or installers for other platforms. Folding is a
+best-effort per language family, not a complete AST parser. Search is AvaloniaEdit's in-document
 `SearchPanel`. Formatting is whole-document and available only where a provider
 exists; it does not auto-format on save, and it has no settings UI. The tab
 context menu does not include current-caret fold actions. The app is not a
