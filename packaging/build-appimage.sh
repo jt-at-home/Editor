@@ -93,6 +93,7 @@ sed \
     -e 's|@EXEC@|Editor|g' \
     -e "s|@MIMETYPES@|$mime_list|g" \
     "$script_dir/editor.desktop.in" > "$appdir/editor.desktop"
+printf '\nX-AppImage-Version=%s\n' "$version" >> "$appdir/editor.desktop"
 cp "$appdir/editor.desktop" "$appdir/usr/share/applications/editor.desktop"
 cp "$script_dir/icons/editor.png" "$appdir/editor.png"
 cp "$script_dir/icons/editor.png" "$appdir/usr/share/icons/hicolor/256x256/apps/editor.png"
