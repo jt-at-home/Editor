@@ -51,6 +51,10 @@ public partial class MainWindow : Window
         _draftStore = new FileDraftStore(EditorStatePaths.GetDraftDirectory());
         _settingsStore = new FileEditorSettingsStore(EditorStatePaths.GetSettingsFilePath());
 
+        AddHandler(
+            PointerWheelChangedEvent,
+            OnPointerWheelChanged,
+            RoutingStrategies.Tunnel);
         Opened += OnWindowOpened;
 
         UpdateWorkspaceVisibility();
@@ -141,6 +145,25 @@ public partial class MainWindow : Window
         }
 
         base.OnKeyDown(e);
+    }
+
+    private void OnPointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        if ((e.KeyModifiers & KeyModifiers.Control) == 0 || e.Delta.Y == 0)
+        {
+            return;
+        }
+
+        if (e.Delta.Y > 0)
+        {
+            ChangeZoom(_settings.ZoomIn());
+        }
+        else
+        {
+            ChangeZoom(_settings.ZoomOut());
+        }
+
+        e.Handled = true;
     }
 
     private static ThemeName GetPreferredThemeName()
@@ -439,6 +462,7 @@ public partial class MainWindow : Window
             ToolTip.SetTip(FileStatusText, null);
             PositionText.Text = string.Empty;
             SelectionText.Text = string.Empty;
+            EncodingText.Text = string.Empty;
             UpdateLanguageSelector(null);
             UpdateMenuState(null);
             return;
@@ -453,9 +477,25 @@ public partial class MainWindow : Window
             FileStatusText,
             session.FilePath ?? "This untitled document is cached automatically until it is saved or discarded.");
 
+        EncodingText.Text = $"Encoding: {GetEncodingDisplayName(session)}";
         UpdateLanguageSelector(session.Language);
         UpdateCaretUi();
         UpdateMenuState(active);
+    }
+
+    private static string GetEncodingDisplayName(DocumentSession session)
+    {
+        var name = session.Encoding.CodePage switch
+        {
+            65001 => "UTF-8",
+            1200 => "UTF-16 LE",
+            1201 => "UTF-16 BE",
+            12000 => "UTF-32 LE",
+            12001 => "UTF-32 BE",
+            _ => session.Encoding.WebName.ToUpperInvariant()
+        };
+
+        return session.HasBom ? $"{name} with BOM" : name;
     }
 
     private void UpdateCaretUi()

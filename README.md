@@ -4,17 +4,15 @@ Editor is a desktop text editor for Linux built with
 [Avalonia](https://avaloniaui.net/), [AvaloniaEdit](https://github.com/AvaloniaUI/AvaloniaEdit),
 TextMate grammars and [LiveMarkdown.Avalonia](https://github.com/DearVa/LiveMarkdown.Avalonia).
 
-It is a green-field implementation. The earlier AvaloniaEdit proof of concept is
-archived under [`legacy/AvaloniaEditPoc`](legacy/AvaloniaEditPoc) for reference and
-is not part of the solution.
-
 ![Editor showing Markdown source, a live Mermaid preview, and other tabs](docs/editor.png)
 
 ## Features
 
 - A tabbed workspace with one editor per open file. Each tab owns its document,
   undo stack, caret/selection, language, folding state, search panel and Markdown
-  preview state.
+  preview state. The shell uses a subtle rule beneath the menu bar and a slightly
+  tinted tab strip; the selected tab takes the editor surface color and joins the
+  editor.
 - A top menu bar, a bottom status bar and a welcome panel with **New File** and
   **Open File...** when no tabs are open.
 - TextMate syntax highlighting for 62 grammars from `TextMateSharp.Grammars`
@@ -57,18 +55,20 @@ is not part of the solution.
 - Global typography preferences under **View > Fonts...**. Choose an installed
   fixed-pitch editor family and base size, and a separate Markdown preview family
   (any installed family, or the theme default) and base size. **View > Zoom**
-  applies a shared 50–200% scale to both areas, with `Ctrl++`, `Ctrl+-` and
-  `Ctrl+0` shortcuts and a status-bar zoom readout. Preferences and zoom persist
-  across restarts. Preview code blocks stay monospaced.
+  applies a shared 50–200% scale to both areas, with `Ctrl++`, `Ctrl+-`, `Ctrl+0`
+  and Ctrl+wheel shortcuts and a status-bar zoom readout. Preferences and zoom
+  persist across restarts. Preview code blocks stay monospaced.
 - Save, Save As and duplicate-open protection. File-backed documents prompt with
   Save / Don't Save / Cancel when closing a dirty tab or the window.
 - A persistent cache for untitled documents. New unsaved documents are written
   continuously and restored automatically on the next launch, even when the
   window was closed normally. They are removed when explicitly discarded with
   Close Tab or when saved to a file.
-- File encodings are detected from BOM markers (UTF-8, UTF-16 LE/BE) and written
-  back with the same encoding and BOM. Files containing NUL bytes are rejected as
-  binary. Other non-BOM files are read as UTF-8 with replacement fallback.
+- File encodings are detected from BOM markers (UTF-8, UTF-16 LE/BE, UTF-32
+  LE/BE) and written back with the same encoding and BOM. The status bar shows
+  the active document's encoding, including BOM information. Files containing NUL
+  bytes are rejected as binary. Other non-BOM files are read as UTF-8 with
+  replacement fallback.
 - Lazy startup work: the language catalog, editor and Markdown style stacks, and
   the Markdown renderer are loaded only when needed; background tabs activate their
   TextMate grammar and folding on first selection. Published builds use
@@ -140,7 +140,8 @@ names. No formatter settings UI or auto-format-on-save is included.
 | Find next / previous | F3 / Shift+F3 |
 | Undo / Redo | Ctrl+Z / Ctrl+Y |
 | Cut / Copy / Paste / Select All | Ctrl+X / Ctrl+C / Ctrl+V / Ctrl+A |
-| Zoom In / Zoom Out / Reset Zoom | Ctrl++ (or Ctrl+=) / Ctrl+- / Ctrl+0 |
+| Zoom In / Zoom Out | Ctrl++ (or Ctrl+=) / Ctrl+- / Ctrl+wheel up / down |
+| Reset Zoom | Ctrl+0 |
 
 ## Build, run and test
 
@@ -148,6 +149,8 @@ Requirements: .NET 10 SDK on Linux (Avalonia 12 and AvaloniaEdit 12 are restored
 from NuGet).
 
 ```bash
+git clone https://github.com/jt-at-home/Editor.git
+cd Editor
 dotnet build Editor.sln
 dotnet test tests/Editor.Core.Tests/Editor.Core.Tests.csproj
 dotnet run --project src/Editor/Editor.csproj
@@ -172,29 +175,20 @@ The solution contains:
 | Project | Purpose |
 | --- | --- |
 | `src/Editor.Core` | Language catalog, folding strategies, document sessions, file codec, draft store and formatting |
-| `src/Editor` | Avalonia application: monitor/menu/status shell, tabs, editor view, preview and dialogs |
+| `src/Editor` | Avalonia application: menu/status shell, tabs, editor view, preview and dialogs |
 | `tests/Editor.Core.Tests` | xUnit tests for the Core project |
 | `packaging` | Linux desktop entry template, MIME list and installer |
-| `legacy/AvaloniaEditPoc` | Archived earlier proof of concept |
+| `docs` | README screenshot and a demo document for the preview |
 
 The Core test suite covers language detection and folding families, file codec
-round-trips, document sessions, draft records, the file-backed draft store, global
-settings normalization and persistence, and
-formatting providers (including injected external-tool selection, errors and
-timeouts). The application layer was exercised with the installed build using live
-X11 interaction: menu and shortcut actions, the editor context menu and tab-header
-copy/close menus (including inactive-tab targeting, disabled copy commands on
-untitled drafts and dirty-cancel handling), global font/size selection, shared
-zoom and restart persistence, lazy preview typography, clipboard/folding commands
-and Word Wrap, syntax highlighting, search,
-Markdown/Mermaid/SVG preview (including raw HTML README hero headers and
-soft-break paragraph reflow), link navigation (heading anchors, local files and
-external URLs), splitter resizing, C#/XML/JSON formatting, external-formatter
-stale-result protection,
-unsaved-changes dialogs, draft recovery (including deferred preview restoration),
-and desktop-entry/file-association launch both with and without file arguments.
+round-trips, document sessions, draft and settings persistence, and formatting
+providers, including injected external-tool failures and timeouts. The UI is
+verified manually with the installed build on Linux/X11.
 
-## Install on Linux Mint
+## Install on Linux
+
+The installer targets XDG-compliant Linux desktops and has been developed and
+verified on Linux Mint.
 
 ```bash
 packaging/install-linux.sh
@@ -280,9 +274,9 @@ update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 
 This project is intentionally focused on the desktop editing workflow described
 above. It does not implement single-instance IPC, restoring open file-backed
-tabs after a restart (only untitled drafts are restored), recent files, an
-options UI, external file-change watching, file trees, LSP/completion, git
-integration or installers for other platforms. Folding is a best-effort per
+tabs after a restart (only untitled drafts are restored), recent files, a general
+options UI beyond the Fonts dialog, external file-change watching, file trees,
+LSP/completion, git integration or installers for other platforms. Folding is a best-effort per
 language family, not a complete AST parser. Search is AvaloniaEdit's in-document
 `SearchPanel`. Formatting is whole-document and available only where a provider
 exists; it does not auto-format on save, and it has no settings UI. The tab
@@ -292,3 +286,7 @@ sandboxed Flatpak/Snap package.
 The Linux `.desktop` entry passes `%F`; multiple startup files are all opened.
 Unknown or unreadable paths are reported in a dialog while any readable files
 continue to open.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

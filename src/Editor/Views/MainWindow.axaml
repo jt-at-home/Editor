@@ -10,8 +10,29 @@
         Height="720"
         MinWidth="720"
         MinHeight="480">
+    <Window.Styles>
+        <Style Selector="TabControl#DocumentTabs">
+            <Setter Property="Background" Value="{DynamicResource LayerFillColorDefaultBrush}" />
+        </Style>
+        <Style Selector="TabControl#DocumentTabs /template/ ContentPresenter#PART_SelectedContentHost">
+            <Setter Property="Background" Value="{DynamicResource SolidBackgroundFillColorBaseBrush}" />
+        </Style>
+        <Style Selector="TabControl#DocumentTabs /template/ ItemsPresenter#PART_ItemsPresenter">
+            <Setter Property="Margin" Value="0" />
+        </Style>
+        <Style Selector="TabControl#DocumentTabs TabItem:selected">
+            <Setter Property="CornerRadius" Value="4,4,0,0" />
+        </Style>
+        <Style Selector="TabControl#DocumentTabs TabItem:selected /template/ Border#PART_LayoutRoot">
+            <Setter Property="Background" Value="{DynamicResource SolidBackgroundFillColorBaseBrush}" />
+        </Style>
+    </Window.Styles>
+
     <Grid RowDefinitions="Auto,*,Auto">
-        <Menu x:Name="MainMenu" Grid.Row="0">
+        <Border Grid.Row="0"
+                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="0,0,0,1">
+            <Menu x:Name="MainMenu">
             <MenuItem Header="_File">
                 <MenuItem x:Name="NewMenuItem" Header="_New" InputGesture="Ctrl+N" Click="OnNewClick" />
                 <MenuItem x:Name="OpenMenuItem" Header="_Open..." InputGesture="Ctrl+O" Click="OnOpenClick" />
@@ -46,8 +67,9 @@
                     <MenuItem x:Name="ZoomOutMenuItem" Header="Zoom _Out" InputGesture="Ctrl+-" Click="OnZoomOutClick" />
                     <MenuItem x:Name="ResetZoomMenuItem" Header="_Reset Zoom" InputGesture="Ctrl+D0" Click="OnResetZoomClick" />
                 </MenuItem>
-            </MenuItem>
-        </Menu>
+                </MenuItem>
+            </Menu>
+        </Border>
 
         <Grid Grid.Row="1">
             <TabControl x:Name="DocumentTabs" SelectionChanged="OnTabSelectionChanged" />
@@ -99,6 +121,8 @@
                             </DataTemplate>
                         </ComboBox.ItemTemplate>
                     </ComboBox>
+                    <TextBlock x:Name="EncodingText"
+                               VerticalAlignment="Center" />
                 </StackPanel>
                 <StackPanel Grid.Column="2"
                             Orientation="Horizontal"
