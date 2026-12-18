@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using AvaloniaEdit;
@@ -16,6 +17,9 @@ namespace Editor.Views;
 
 public partial class DocumentTabView : UserControl, IDisposable
 {
+    private const string DefaultEditorFontFamily =
+        "JetBrains Mono, DejaVu Sans Mono, Liberation Mono, monospace";
+
     private static readonly TimeSpan FoldingDelay = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan PreviewDelay = TimeSpan.FromMilliseconds(180);
 
@@ -122,6 +126,27 @@ public partial class DocumentTabView : UserControl, IDisposable
     public void ToggleWordWrap()
     {
         Editor.WordWrap = !Editor.WordWrap;
+    }
+
+    public void SetEditorFont(string? fontFamily, double fontSize)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            Editor.FontFamily = string.IsNullOrWhiteSpace(fontFamily)
+                ? FontFamily.Parse(DefaultEditorFontFamily)
+                : new FontFamily(fontFamily);
+        }
+        catch (Exception)
+        {
+            Editor.FontFamily = FontFamily.Parse(DefaultEditorFontFamily);
+        }
+
+        Editor.FontSize = Math.Clamp(fontSize, 4, 72);
     }
 
     public void FocusEditor()

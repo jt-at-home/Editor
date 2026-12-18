@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -9,6 +10,7 @@ using Avalonia.Threading;
 using Editor.Core.Documents;
 using Editor.Core.Formatting;
 using Editor.Core.Languages;
+using Editor.Core.Settings;
 using Editor.Models;
 using Editor.Services;
 using TextMateSharp.Grammars;
@@ -18,6 +20,7 @@ namespace Editor.Views;
 public partial class MainWindow : Window
 {
     private readonly IDraftStore _draftStore;
+    private readonly FileEditorSettingsStore _settingsStore;
     private readonly IReadOnlyList<string> _startupFiles;
     private readonly List<DocumentTab> _tabs = [];
     private readonly Dictionary<DocumentTab, CancellationTokenSource> _formatOperations = [];
@@ -26,11 +29,14 @@ public partial class MainWindow : Window
 
     private DocumentFormatter? _documentFormatter;
     private LanguageRuntime? _languageRuntime;
+    private EditorSettings _settings = EditorSettings.Default;
     private int _nextUntitledNumber = 1;
     private bool _suppressLanguageSelection;
     private bool _allowClose;
     private bool _closeRequestInProgress;
     private bool _isClosed;
+    private bool _settingsChanged;
+    private bool _settingsSaveFailureNotified;
 
     public MainWindow()
         : this(Array.Empty<string>())
@@ -43,11 +49,13 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         _draftStore = new FileDraftStore(EditorStatePaths.GetDraftDirectory());
+        _settingsStore = new FileEditorSettingsStore(EditorStatePaths.GetSettingsFilePath());
 
         Opened += OnWindowOpened;
 
         UpdateWorkspaceVisibility();
         UpdateActiveDocumentUi();
+        UpdateSettingsUi();
     }
 
     private DocumentTab? ActiveTab
@@ -95,6 +103,18 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _isClosed = true;
+        if (_settingsChanged)
+        {
+            try
+            {
+                _settingsStore.Save(_settings);
+            }
+            catch (Exception exception)
+            {
+                Trace.TraceError($"Could not save Editor settings: {exception}");
+            }
+        }
+
         CancelAllFormatting();
 
         foreach (var tab in _tabs.ToArray())
@@ -146,6 +166,18 @@ public partial class MainWindow : Window
         // Let the shell paint before any workspace restoration or language
         // catalog work runs.
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+        try
+        {
+            _settings = (await _settingsStore.LoadAsync()).Normalize();
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceError($"Could not load Editor settings: {exception}");
+            _settings = EditorSettings.Default;
+        }
+
+        ApplySettingsToWindow();
 
         try
         {
@@ -230,6 +262,100 @@ public partial class MainWindow : Window
     private void OnTogglePreviewClick(object? sender, RoutedEventArgs e)
     {
         ActiveTab?.View.TogglePreview();
+    }
+
+    private async void OnFontsClick(object? sender, RoutedEventArgs e)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        var dialog = new FontSettingsDialog(_settings);
+        var result = await dialog.ShowDialog<EditorSettings?>(this);
+        if (_isClosed || result is null || result == _settings)
+        {
+            return;
+        }
+
+        _settings = result.Normalize();
+        ApplySettingsToWindow();
+        SaveSettingsBestEffort();
+    }
+
+    private void OnZoomInClick(object? sender, RoutedEventArgs e)
+    {
+        ChangeZoom(_settings.ZoomIn());
+    }
+
+    private void OnZoomOutClick(object? sender, RoutedEventArgs e)
+    {
+        ChangeZoom(_settings.ZoomOut());
+    }
+
+    private void OnResetZoomClick(object? sender, RoutedEventArgs e)
+    {
+        ChangeZoom(_settings.ResetZoom());
+    }
+
+    private void ChangeZoom(EditorSettings next)
+    {
+        next = next.Normalize();
+        if (Math.Abs(next.Zoom - _settings.Zoom) < 0.0001)
+        {
+            return;
+        }
+
+        _settings = next;
+        ApplySettingsToWindow();
+        SaveSettingsBestEffort();
+    }
+
+    private void ApplySettingsToWindow()
+    {
+        MarkdownPreviewRuntime.SetPreviewTypography(_settings);
+
+        foreach (var tab in _tabs)
+        {
+            ApplySettingsToTab(tab);
+        }
+
+        UpdateSettingsUi();
+    }
+
+    private void ApplySettingsToTab(DocumentTab tab)
+    {
+        tab.View.SetEditorFont(
+            _settings.EditorFontFamily,
+            _settings.EditorFontSize * _settings.Zoom);
+    }
+
+    private void UpdateSettingsUi()
+    {
+        ZoomStatusText.Text = $"Zoom: {Math.Round(_settings.Zoom * 100):0}%";
+        ZoomInMenuItem.IsEnabled = _settings.Zoom < EditorSettings.MaxZoom - 0.0001;
+        ZoomOutMenuItem.IsEnabled = _settings.Zoom > EditorSettings.MinZoom + 0.0001;
+        ResetZoomMenuItem.IsEnabled = Math.Abs(_settings.Zoom - EditorSettings.DefaultZoom) > 0.0001;
+    }
+
+    private void SaveSettingsBestEffort()
+    {
+        _settingsChanged = true;
+        try
+        {
+            _settingsStore.Save(_settings);
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceError($"Could not save Editor settings: {exception}");
+            if (!_settingsSaveFailureNotified && !_isClosed)
+            {
+                _settingsSaveFailureNotified = true;
+                _ = ShowMessageAsync(
+                    $"The font settings could not be saved.\n\n{exception.Message}",
+                    "Settings");
+            }
+        }
     }
 
     private async void OnTabCloseRequested(object? sender, EventArgs e)
@@ -425,6 +551,7 @@ public partial class MainWindow : Window
         var tab = new DocumentTab(session, runtime.Options, _draftStore, draftId);
         tab.Header.ContextMenu = CreateTabHeaderContextMenu(tab);
         tab.View.SetEditorContextMenu(CreateEditorContextMenu(tab));
+        ApplySettingsToTab(tab);
 
         tab.CloseRequested += OnTabCloseRequested;
         tab.PreviewToggleRequested += OnTabPreviewToggleRequested;
@@ -1255,12 +1382,30 @@ public partial class MainWindow : Window
                 case Key.H:
                     ShowReplaceForActive();
                     return true;
+                case Key.OemPlus:
+                case Key.Add:
+                    ChangeZoom(_settings.ZoomIn());
+                    return true;
+                case Key.OemMinus:
+                case Key.Subtract:
+                    ChangeZoom(_settings.ZoomOut());
+                    return true;
+                case Key.D0:
+                case Key.NumPad0:
+                    ChangeZoom(_settings.ResetZoom());
+                    return true;
             }
         }
 
         if (hasControl && hasShift && e.Key == Key.S)
         {
             _ = SaveActiveDocumentAsync(saveAs: true);
+            return true;
+        }
+
+        if (hasControl && hasShift && e.Key == Key.OemPlus)
+        {
+            ChangeZoom(_settings.ZoomIn());
             return true;
         }
 

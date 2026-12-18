@@ -1,0 +1,88 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        x:Class="Editor.Views.FontSettingsDialog"
+        Title="Fonts"
+        Width="540"
+        SizeToContent="Height"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="20" Spacing="16">
+        <TextBlock Text="These font settings apply to every tab."
+                   TextWrapping="Wrap"
+                   Opacity="0.75" />
+
+        <StackPanel Spacing="8">
+            <TextBlock Text="Editor" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="110,*"
+                  RowDefinitions="Auto,Auto"
+                  RowSpacing="8"
+                  ColumnSpacing="12">
+                <TextBlock Grid.Row="0"
+                           Grid.Column="0"
+                           Text="Font family"
+                           VerticalAlignment="Center" />
+                <ComboBox x:Name="EditorFontCombo"
+                          Grid.Row="0"
+                          Grid.Column="1"
+                          HorizontalAlignment="Stretch" />
+                <TextBlock Grid.Row="1"
+                           Grid.Column="0"
+                           Text="Font size"
+                           VerticalAlignment="Center" />
+                <NumericUpDown x:Name="EditorFontSizeInput"
+                               Grid.Row="1"
+                               Grid.Column="1"
+                               HorizontalAlignment="Stretch"
+                               Minimum="8"
+                               Maximum="36"
+                               Increment="1"
+                               FormatString="0" />
+            </Grid>
+        </StackPanel>
+
+        <StackPanel Spacing="8">
+            <TextBlock Text="Markdown preview" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="110,*"
+                  RowDefinitions="Auto,Auto"
+                  RowSpacing="8"
+                  ColumnSpacing="12">
+                <TextBlock Grid.Row="0"
+                           Grid.Column="0"
+                           Text="Font family"
+                           VerticalAlignment="Center" />
+                <ComboBox x:Name="PreviewFontCombo"
+                          Grid.Row="0"
+                          Grid.Column="1"
+                          HorizontalAlignment="Stretch" />
+                <TextBlock Grid.Row="1"
+                           Grid.Column="0"
+                           Text="Font size"
+                           VerticalAlignment="Center" />
+                <NumericUpDown x:Name="PreviewFontSizeInput"
+                               Grid.Row="1"
+                               Grid.Column="1"
+                               HorizontalAlignment="Stretch"
+                               Minimum="8"
+                               Maximum="36"
+                               Increment="1"
+                               FormatString="0" />
+            </Grid>
+        </StackPanel>
+
+        <TextBlock x:Name="ZoomText"
+                   TextWrapping="Wrap"
+                   Opacity="0.75" />
+
+        <StackPanel Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Spacing="8">
+            <Button x:Name="ResetButton" Content="Reset Defaults" />
+            <Button x:Name="CancelButton" Content="Cancel" IsCancel="True" />
+            <Button x:Name="OkButton" Content="OK" IsDefault="True" />
+        </StackPanel>
+    </StackPanel>
+</Window>

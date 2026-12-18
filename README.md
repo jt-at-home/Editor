@@ -54,6 +54,12 @@ is not part of the solution.
   system handler, same-document `#heading` links jump to GitHub-style heading
   anchors, relative links to existing local files open in Editor, and directory
   links open the system file manager.
+- Global typography preferences under **View > Fonts...**. Choose an installed
+  fixed-pitch editor family and base size, and a separate Markdown preview family
+  (any installed family, or the theme default) and base size. **View > Zoom**
+  applies a shared 50–200% scale to both areas, with `Ctrl++`, `Ctrl+-` and
+  `Ctrl+0` shortcuts and a status-bar zoom readout. Preferences and zoom persist
+  across restarts. Preview code blocks stay monospaced.
 - Save, Save As and duplicate-open protection. File-backed documents prompt with
   Save / Don't Save / Cancel when closing a dirty tab or the window.
 - A persistent cache for untitled documents. New unsaved documents are written
@@ -84,11 +90,14 @@ Untitled documents are a first-class persistence case:
 - Startup restores the drafts before any file arguments from the desktop entry
   are opened, so both restored drafts and requested files can be open together.
 
-The default draft directory is
-`${XDG_STATE_HOME:-$HOME/.local/state}/editor/drafts`. Set
+Settings live in the same state root as drafts. By default, drafts are under
+`${XDG_STATE_HOME:-$HOME/.local/state}/editor/drafts` and global font/zoom
+preferences are in
+`${XDG_STATE_HOME:-$HOME/.local/state}/editor/settings.json`. Set
 `EDITOR_STATE_DIR` to override the state root (the installer and test runs can
-therefore use isolated state). The executable has no settings UI; these paths are
-the whole persistent state.
+therefore use isolated state); drafts then live in `$EDITOR_STATE_DIR/drafts`
+and settings in `$EDITOR_STATE_DIR/settings.json`. The **Fonts** dialog is the
+settings UI for these preferences.
 
 ## Formatting
 
@@ -131,6 +140,7 @@ names. No formatter settings UI or auto-format-on-save is included.
 | Find next / previous | F3 / Shift+F3 |
 | Undo / Redo | Ctrl+Z / Ctrl+Y |
 | Cut / Copy / Paste / Select All | Ctrl+X / Ctrl+C / Ctrl+V / Ctrl+A |
+| Zoom In / Zoom Out / Reset Zoom | Ctrl++ (or Ctrl+=) / Ctrl+- / Ctrl+0 |
 
 ## Build, run and test
 
@@ -168,13 +178,15 @@ The solution contains:
 | `legacy/AvaloniaEditPoc` | Archived earlier proof of concept |
 
 The Core test suite covers language detection and folding families, file codec
-round-trips, document sessions, draft records, the file-backed draft store, and
+round-trips, document sessions, draft records, the file-backed draft store, global
+settings normalization and persistence, and
 formatting providers (including injected external-tool selection, errors and
 timeouts). The application layer was exercised with the installed build using live
 X11 interaction: menu and shortcut actions, the editor context menu and tab-header
 copy/close menus (including inactive-tab targeting, disabled copy commands on
-untitled drafts and dirty-cancel handling), clipboard/folding commands and Word
-Wrap, syntax highlighting, search,
+untitled drafts and dirty-cancel handling), global font/size selection, shared
+zoom and restart persistence, lazy preview typography, clipboard/folding commands
+and Word Wrap, syntax highlighting, search,
 Markdown/Mermaid/SVG preview (including raw HTML README hero headers and
 soft-break paragraph reflow), link navigation (heading anchors, local files and
 external URLs), splitter resizing, C#/XML/JSON formatting, external-formatter
@@ -233,8 +245,10 @@ update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
   Plain Text), display-name aliases and folding-strategy map from the grammar
   registry when first needed. `DocumentSession` owns a `TextDocument`, file
   metadata, dirty tracking, encoding handling and language selection.
-  `FileDraftStore` persists untitled-document records. The formatting namespace
-  contains the CSharpier/JSON providers and the optional external-tool runner.
+  `FileDraftStore` persists untitled-document records, and
+  `FileEditorSettingsStore` persists the global appearance settings. The
+  formatting namespace contains the CSharpier/JSON providers and the optional
+  external-tool runner.
 - **Editor** is a view-first Avalonia application. `MainWindow` owns tab
   lifecycle, startup ordering and file/draft policy; `DocumentTab` owns one tab's
   header, editor view and draft timer; `DocumentTabView` owns AvaloniaEdit, its
@@ -245,7 +259,11 @@ update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
   `MainWindow` for opening. A small HTML-to-Markdown preprocessor restores
   top-level raw HTML blocks, a custom line-break node makes Markdown soft breaks
   reflow, and an image-size node hook keeps HTML image dimensions aspect-aware.
-  The editor context menu contains edit, fold, wrap and
+  `MainWindow` loads global font/zoom settings before restoring documents, applies
+  them to every existing and future tab, and serializes changes; the Fonts dialog
+  enumerates installed families on demand, while preview family, size and zoom
+  update dynamic LiveMarkdown resources without forcing the preview stack to
+  load. The editor context menu contains edit, fold, wrap and
   format commands; the tab-header context menu contains copy and close
   operations. Both are built on first open. Dialogs are explicit modal windows
   with no MVVM framework.

@@ -39,6 +39,13 @@
             </MenuItem>
             <MenuItem Header="_View">
                 <MenuItem x:Name="TogglePreviewMenuItem" Header="Toggle Markdown _Preview" Click="OnTogglePreviewClick" />
+                <Separator />
+                <MenuItem x:Name="FontsMenuItem" Header="_Fonts..." Click="OnFontsClick" />
+                <MenuItem Header="_Zoom">
+                    <MenuItem x:Name="ZoomInMenuItem" Header="Zoom _In" InputGesture="Ctrl++" Click="OnZoomInClick" />
+                    <MenuItem x:Name="ZoomOutMenuItem" Header="Zoom _Out" InputGesture="Ctrl+-" Click="OnZoomOutClick" />
+                    <MenuItem x:Name="ResetZoomMenuItem" Header="_Reset Zoom" InputGesture="Ctrl+D0" Click="OnResetZoomClick" />
+                </MenuItem>
             </MenuItem>
         </Menu>
 
@@ -98,6 +105,7 @@
                             VerticalAlignment="Center"
                             Spacing="16"
                             Margin="20,0,0,0">
+                    <TextBlock x:Name="ZoomStatusText" VerticalAlignment="Center" />
                     <TextBlock x:Name="PositionText" />
                     <TextBlock x:Name="SelectionText" />
                 </StackPanel>
