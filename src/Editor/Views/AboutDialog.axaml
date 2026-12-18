@@ -1,0 +1,62 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        x:Class="Editor.Views.AboutDialog"
+        Title="About Editor"
+        Width="520"
+        SizeToContent="Height"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="24" Spacing="18">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16">
+            <Image x:Name="AppIcon"
+                   Width="64"
+                   Height="64"
+                   Stretch="Uniform"
+                   VerticalAlignment="Top" />
+            <StackPanel Grid.Column="1" Spacing="3">
+                <TextBlock x:Name="AppNameText"
+                           FontSize="26"
+                           FontWeight="SemiBold" />
+                <TextBlock x:Name="VersionText"
+                           Opacity="0.75" />
+                <TextBlock x:Name="DescriptionText"
+                           TextWrapping="Wrap" />
+            </StackPanel>
+        </Grid>
+
+        <Border Height="1"
+                Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+
+        <StackPanel Spacing="8">
+            <TextBlock Text="Project"
+                       FontWeight="SemiBold" />
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <HyperlinkButton x:Name="RepositoryLink" Content="GitHub" />
+                <HyperlinkButton x:Name="ReleasesLink" Content="Releases" />
+                <HyperlinkButton x:Name="IssuesLink" Content="Issues" />
+                <HyperlinkButton x:Name="LicenseLink" Content="MIT License" />
+            </StackPanel>
+        </StackPanel>
+
+        <TextBlock x:Name="CreditsText"
+                   TextWrapping="Wrap"
+                   Opacity="0.75" />
+
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <TextBlock x:Name="CopyrightText"
+                       VerticalAlignment="Center"
+                       TextWrapping="Wrap"
+                       Opacity="0.75" />
+            <Button x:Name="CloseButton"
+                    Grid.Column="1"
+                    Content="Close"
+                    IsCancel="True"
+                    IsDefault="True"
+                    MinWidth="80" />
+        </Grid>
+    </StackPanel>
+</Window>

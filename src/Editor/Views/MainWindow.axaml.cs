@@ -377,6 +377,17 @@ public partial class MainWindow : Window
         SaveSettingsBestEffort();
     }
 
+    private async void OnAboutClick(object? sender, RoutedEventArgs e)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        var dialog = new AboutDialog { Icon = Icon };
+        await dialog.ShowDialog(this);
+    }
+
     private void OnZoomInClick(object? sender, RoutedEventArgs e)
     {
         ChangeZoom(_settings.ZoomIn());

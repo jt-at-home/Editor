@@ -14,7 +14,8 @@ TextMate grammars and [LiveMarkdown.Avalonia](https://github.com/DearVa/LiveMark
   tinted tab strip; the selected tab takes the editor surface color and joins the
   editor.
 - A top menu bar, a bottom status bar and a welcome panel with **New File** and
-  **Open File...** when no tabs are open.
+  **Open File...** when no tabs are open. **Help > About Editor** shows the
+  version, project links, license and credits.
 - TextMate syntax highlighting for 62 grammars from `TextMateSharp.Grammars`
   plus a Plain Text fallback. The language is detected from the file name by
   longest known suffix; unknown files open as Plain Text. The status-bar language
@@ -209,6 +210,9 @@ The solution contains:
 | `tests/Editor.Core.Tests` | xUnit tests for the Core project |
 | `packaging` | Linux desktop entry template, icon assets, MIME list, installer and AppImage builder |
 | `docs` | README screenshot and a demo document for the preview |
+
+The About dialog reads the assembly version; update `<Version>` in
+`src/Editor/Editor.csproj` when preparing a release.
 
 The Core test suite covers language detection and folding families, file codec
 round-trips, document sessions, draft and settings persistence, file-change

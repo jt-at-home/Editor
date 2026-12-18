@@ -73,8 +73,12 @@
                     <MenuItem x:Name="ZoomOutMenuItem" Header="Zoom _Out" InputGesture="Ctrl+-" Click="OnZoomOutClick" />
                     <MenuItem x:Name="ResetZoomMenuItem" Header="_Reset Zoom" InputGesture="Ctrl+D0" Click="OnResetZoomClick" />
                 </MenuItem>
-                </MenuItem>
-            </Menu>
+            </MenuItem>
+
+            <MenuItem Header="_Help">
+                <MenuItem x:Name="AboutMenuItem" Header="_About Editor" Click="OnAboutClick" />
+            </MenuItem>
+        </Menu>
         </Border>
 
         <Grid Grid.Row="1">
