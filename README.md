@@ -189,13 +189,16 @@ packaging/build-appimage.sh
 ```
 
 The script downloads the pinned `appimagetool`, publishes a self-contained
-application, and writes `artifacts/Editor-<version>-x86_64.AppImage`. The version
-comes from `git describe`; set `EDITOR_VERSION` to override the filename. The
-AppImage includes the application, icon and desktop-entry metadata.
+application, and writes `artifacts/Editor-<version>-x86_64.AppImage` plus its
+`.zsync` update file. The version comes from `git describe`; set `EDITOR_VERSION`
+to override the filename. Building requires the `zsync` package (`zsyncmake`).
+The AppImage includes the application, icon, desktop-entry metadata and
+GitHub-release update information pointing at the `latest` release.
 
 The `dotnet-desktop.yml` GitHub Actions workflow builds the AppImage on every
 push to `main` and uploads it as a workflow artifact. When a GitHub release is
-published, the workflow attaches the matching AppImage to that release.
+published, the workflow attaches the matching AppImage and `.zsync` file to that
+release.
 
 The solution contains:
 
@@ -231,6 +234,10 @@ if FUSE is unavailable, run it with:
 ```bash
 APPIMAGE_EXTRACT_AND_RUN=1 ./Editor-0.1.0-x86_64.AppImage
 ```
+
+The AppImage embeds GitHub-release update information, and every release includes
+the matching `.zsync` file. Gear Lever and AppImageUpdate can therefore check for
+and download newer releases directly.
 
 ### Install from source
 

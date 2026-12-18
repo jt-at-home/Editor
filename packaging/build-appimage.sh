@@ -11,6 +11,7 @@ die() {
 
 command -v dotnet >/dev/null 2>&1 || die "the .NET SDK ('dotnet') is required"
 command -v curl >/dev/null 2>&1 || die "'curl' is required to download appimagetool"
+command -v zsyncmake >/dev/null 2>&1 || die "'zsyncmake' is required (install the 'zsync' package)"
 [ -f "$repo_root/src/Editor/Editor.csproj" ] || die "missing Editor project"
 [ -f "$script_dir/editor.desktop.in" ] || die "missing editor.desktop.in"
 [ -f "$script_dir/mime-types.txt" ] || die "missing mime-types.txt"
@@ -44,6 +45,7 @@ fi
 output_dir="$repo_root/artifacts"
 mkdir -p "$output_dir"
 output="$output_dir/Editor-${version}-x86_64.AppImage"
+update_info="${EDITOR_UPDATE_INFO:-gh-releases-zsync|jt-at-home|Editor|latest|Editor-*-x86_64.AppImage.zsync}"
 
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/editor-appimage.XXXXXX")"
 cleanup() {
@@ -98,9 +100,17 @@ ln -s editor.png "$appdir/.DirIcon"
 cp "$repo_root/LICENSE" "$appdir/usr/share/doc/editor/LICENSE"
 
 echo "Building $output..."
-APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$appimage_tool" \
-    --no-appstream \
-    "$appdir" "$output"
+(
+    cd -- "$output_dir"
+    APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$appimage_tool" \
+        --no-appstream \
+        --updateinformation "$update_info" \
+        "$appdir" "$output"
+)
+
+zsync_file="$output.zsync"
+[ -f "$zsync_file" ] || die "appimagetool did not create $zsync_file"
 
 echo "Built: $output"
-sha256sum "$output"
+echo "Update file: $zsync_file"
+sha256sum "$output" "$zsync_file"
