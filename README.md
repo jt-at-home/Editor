@@ -193,6 +193,10 @@ application, and writes `artifacts/Editor-<version>-x86_64.AppImage`. The versio
 comes from `git describe`; set `EDITOR_VERSION` to override the filename. The
 AppImage includes the application, icon and desktop-entry metadata.
 
+The `dotnet-desktop.yml` GitHub Actions workflow builds the AppImage on every
+push to `main` and uploads it as a workflow artifact. When a GitHub release is
+published, the workflow attaches the matching AppImage to that release.
+
 The solution contains:
 
 | Project | Purpose |

@@ -1,0 +1,57 @@
+name: .NET Desktop
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dotnet-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build AppImage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+          fetch-depth: 0
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install AppImage runtime dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfuse2t64
+
+      - name: Run Core tests
+        run: dotnet test tests/Editor.Core.Tests/Editor.Core.Tests.csproj -c Release
+
+      - name: Build AppImage
+        run: packaging/build-appimage.sh
+
+      - name: Upload AppImage as workflow artifact
+        if: github.event_name != 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Editor-AppImage
+          path: artifacts/Editor-*-x86_64.AppImage
+          if-no-files-found: error
+
+      - name: Attach AppImage to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" artifacts/Editor-*-x86_64.AppImage --repo "${{ github.repository }}" --clobber
