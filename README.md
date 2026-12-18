@@ -182,6 +182,17 @@ dotnet publish src/Editor/Editor.csproj -c Release -r linux-x64 \
   --self-contained true -p:PublishReadyToRun=true -o artifacts/linux-x64
 ```
 
+To build a distribution AppImage:
+
+```bash
+packaging/build-appimage.sh
+```
+
+The script downloads the pinned `appimagetool`, publishes a self-contained
+application, and writes `artifacts/Editor-<version>-x86_64.AppImage`. The version
+comes from `git describe`; set `EDITOR_VERSION` to override the filename. The
+AppImage includes the application, icon and desktop-entry metadata.
+
 The solution contains:
 
 | Project | Purpose |
@@ -189,7 +200,7 @@ The solution contains:
 | `src/Editor.Core` | Language catalog, folding strategies, document sessions, file codec, draft store and formatting |
 | `src/Editor` | Avalonia application: menu/status shell, tabs, editor view, preview and dialogs |
 | `tests/Editor.Core.Tests` | xUnit tests for the Core project |
-| `packaging` | Linux desktop entry template, icon assets, MIME list and installer |
+| `packaging` | Linux desktop entry template, icon assets, MIME list, installer and AppImage builder |
 | `docs` | README screenshot and a demo document for the preview |
 
 The Core test suite covers language detection and folding families, file codec
@@ -199,8 +210,28 @@ and timeouts. The UI is verified manually with the installed build on Linux/X11.
 
 ## Install on Linux
 
-The installer targets XDG-compliant Linux desktops and has been developed and
-verified on Linux Mint.
+### Download the AppImage
+
+Prebuilt AppImages are attached to [Releases](https://github.com/jt-at-home/Editor/releases).
+Download the latest `Editor-<version>-x86_64.AppImage`, make it executable, and
+run it:
+
+```bash
+chmod +x Editor-0.1.0-x86_64.AppImage
+./Editor-0.1.0-x86_64.AppImage
+```
+
+The AppImage is self-contained and does not require the .NET SDK. It uses FUSE 2;
+if FUSE is unavailable, run it with:
+
+```bash
+APPIMAGE_EXTRACT_AND_RUN=1 ./Editor-0.1.0-x86_64.AppImage
+```
+
+### Install from source
+
+The source installer targets XDG-compliant Linux desktops and has been developed
+and verified on Linux Mint.
 
 ```bash
 packaging/install-linux.sh
